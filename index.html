@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>عالم المغناطيس — لعبة واحدة</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none}
+  html,body{height:100%}
+  body{background:#e7dcc6;font-family:Tahoma,"Segoe UI",Arial,sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  #wrap{width:min(1280px,100vw,calc(100vh*16/9));aspect-ratio:16/9;position:relative;border-radius:16px;overflow:hidden;box-shadow:0 10px 30px rgba(34,48,74,.18)}
+  #scene{width:100%;height:100%;display:block;touch-action:none}
+  #ovStar svg{display:block;margin:0 auto}
+  .it{cursor:grab;transform-origin:0 0}
+  .it .sc{transform-origin:0 0}
+  .anim{transition:transform .5s cubic-bezier(.2,.8,.2,1)}
+  .field{opacity:0;transition:opacity .18s ease}
+  .field.on{opacity:1}
+  @keyframes wig{0%,100%{transform:rotate(0)}25%{transform:rotate(-12deg)}75%{transform:rotate(12deg)}}
+  .wig{animation:wig .55s ease-in-out}
+  @keyframes puffk{0%{transform:scale(.35);opacity:.8}100%{transform:scale(2.6);opacity:0}}
+  .puff{transform-origin:0 0}
+  .puff circle{animation:puffk .85s ease-out forwards;transform-origin:center;transform-box:fill-box}
+  @keyframes spin{from{transform:rotate(0)}to{transform:rotate(720deg)}}
+  .gearspin{animation:spin 1.6s ease-in-out forwards;transform-origin:center;transform-box:fill-box}
+  @keyframes beltmove{from{stroke-dashoffset:0}to{stroke-dashoffset:-160}}
+  .beltmoving{animation:beltmove 1.2s linear infinite}
+  #ov{position:absolute;inset:0;background:rgba(34,48,74,.32);display:none;align-items:center;justify-content:center;z-index:9}
+  #ov.show{display:flex}
+  #ov .card{background:#f7f0e2;border:6px solid #22304a;border-radius:28px;padding:24px 44px 30px;text-align:center;min-width:430px;box-shadow:0 8px 0 #22304a}
+  #ov h2{font-size:44px;color:#22304a;margin:2px 0 4px}
+  #ov p{font-size:26px;color:#3c4d69;margin-bottom:20px}
+  #ov button{font-size:30px;font-weight:700;padding:12px 34px;border-radius:22px;border:5px solid #22304a;background:#22304a;color:#fff;cursor:pointer;box-shadow:0 6px 0 #22304a;margin:0 8px;font-family:inherit}
+  #ov button.ghost{background:#fff;color:#22304a}
+  #ov button:active{transform:translateY(4px);box-shadow:0 2px 0 #22304a}
+  #rot{position:fixed;inset:0;background:#f7f0e2;display:none;align-items:center;justify-content:center;font-size:22px;color:#22304a;z-index:20;text-align:center;padding:30px;line-height:1.8}
+  @media (max-aspect-ratio: 3/4){#rot{display:flex}}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <svg id="scene" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid meet"></svg>
+  <div id="ov"><div class="card"><div id="ovStar"></div><h2 id="ovT"></h2><p id="ovP"></p><div id="ovB"></div></div></div>
+</div>
+<div id="rot">لفّ الموبايل بالعرض<br>عشان تلعب</div>
+<script>
+/* ============ أساس ============ */
+const NS='http://www.w3.org/2000/svg';
+const svg=document.getElementById('scene');
+const OUT='#22304a', IV='#f7f0e2', SIG='#d24a3a';
+const state={screen:'menu',stage:0,collected:0,attached:[],items:[],busy:false,guess:null,s2i:0,dots:[],found:0,magnet:null,drag:null};
+
+function el(tag,attrs={}){const n=document.createElementNS(NS,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);return n;}
+function tf(n,x,y,s){n.style.transform='translate('+x+'px,'+y+'px)'+(s===undefined?'':' scale('+s+')');}
+function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y);}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function $(id){return document.getElementById(id);}
+
+/* ============ الصوت ============ */
+let actx=null;
+function ac(){if(!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){actx=null;}}return actx;}
+function sClick(){const a=ac();if(!a)return;const o=a.createOscillator(),g=a.createGain();o.type='triangle';o.frequency.value=880;g.gain.setValueAtTime(.16,a.currentTime);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+.09);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+.1);}
+function sPuff(){const a=ac();if(!a)return;const n=a.sampleRate*.13,b=a.createBuffer(1,n,a.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++){d[i]=(Math.random()*2-1)*(1-i/n);}const s=a.createBufferSource();s.buffer=b;const f=a.createBiquadFilter();f.type='lowpass';f.frequency.value=900;const g=a.createGain();g.gain.value=.18;s.connect(f);f.connect(g);g.connect(a.destination);s.start();}
+function sBell(){const a=ac();if(!a)return;[1046,1568].forEach((fr,i)=>{const o=a.createOscillator(),g=a.createGain();o.type='sine';o.frequency.value=fr;g.gain.setValueAtTime(.001,a.currentTime+i*.12);g.gain.exponentialRampToValueAtTime(.18,a.currentTime+i*.12+.02);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+i*.12+.7);o.connect(g);g.connect(a.destination);o.start(a.currentTime+i*.12);o.stop(a.currentTime+i*.12+.75);});}
+let lastSaid='';
+function speak(t){lastSaid=t;if(!('speechSynthesis' in window))return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='ar-SA';u.rate=.9;speechSynthesis.speak(u);}catch(e){}}
+
+/* ============ الرسومات ============ */
+const DEFS='<defs>'+
+'<linearGradient id="gSteel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2f5f7"/><stop offset=".55" stop-color="#c8d1d8"/><stop offset="1" stop-color="#8e9aa6"/></linearGradient>'+
+'<linearGradient id="gWood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d3a878"/><stop offset="1" stop-color="#a97c4f"/></linearGradient>'+
+'<linearGradient id="gWoodH" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c99a68"/><stop offset=".5" stop-color="#dcb184"/><stop offset="1" stop-color="#b0824f"/></linearGradient>'+
+'<linearGradient id="gRed" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2725f"/><stop offset="1" stop-color="#b03a2e"/></linearGradient>'+
+'<linearGradient id="gBlue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a9c0cf"/><stop offset="1" stop-color="#7b95a7"/></linearGradient>'+
+'<linearGradient id="gLeaf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a7c084"/><stop offset="1" stop-color="#78925a"/></linearGradient>'+
+'<linearGradient id="gSand" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8d3a6"/><stop offset="1" stop-color="#d3b47c"/></linearGradient>'+
+'<linearGradient id="gWater" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d6e7e3"/><stop offset="1" stop-color="#a9c4c0"/></linearGradient>'+
+'<linearGradient id="gWall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f0e2"/><stop offset="1" stop-color="#eee3cd"/></linearGradient>'+
+'<filter id="fMurk"><feGaussianBlur stdDeviation="1.4"/></filter>'+
+'<filter id="fSoft"><feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#22304a" flood-opacity=".16"/></filter>'+
+'</defs>';
+
+const DRAW={
+ key:'<circle cx="-40" cy="0" r="22" fill="none" stroke="'+OUT+'" stroke-width="16"/>'+
+     '<circle cx="-40" cy="0" r="22" fill="none" stroke="url(#gSteel)" stroke-width="8"/>'+
+     '<rect x="-18" y="-6" width="104" height="12" rx="6" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<rect x="54" y="5" width="12" height="20" rx="2" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<rect x="76" y="5" width="12" height="14" rx="2" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<path d="M -6 -2 H 66" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>',
+ spoon:'<ellipse cx="-28" cy="0" rx="34" ry="24" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<path d="M 2 -8 L 76 -12 Q 92 -9 84 4 L 2 8 Z" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<path d="M -46 -12 Q -30 -18 -12 -12" stroke="#fff" stroke-opacity=".55" stroke-width="3" fill="none" stroke-linecap="round"/>',
+ clip:'<path d="M -36 -18 V 28 A 13 13 0 0 0 -10 28 V -24 A 8 8 0 0 0 6 -24 V 24" fill="none" stroke="'+OUT+'" stroke-width="17" stroke-linecap="round"/>'+
+     '<path d="M -36 -18 V 28 A 13 13 0 0 0 -10 28 V -24 A 8 8 0 0 0 6 -24 V 24" fill="none" stroke="url(#gSteel)" stroke-width="8" stroke-linecap="round"/>'+
+     '<path d="M -33 -14 V 20" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>',
+ nail:'<rect x="-46" y="-6" width="86" height="12" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<path d="M 38 -16 L 68 0 L 38 16 Z" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<rect x="-58" y="-19" width="16" height="38" rx="5" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<path d="M -38 -2 H 30" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>',
+ bolt:'<rect x="-44" y="-12" width="88" height="24" rx="4" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<rect x="-58" y="-18" width="16" height="36" rx="5" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<rect x="42" y="-18" width="16" height="36" rx="5" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<path d="M -34 -6 H 30" stroke="#fff" stroke-opacity=".5" stroke-width="3" stroke-linecap="round"/>',
+ gear:'<circle r="42" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<circle r="15" fill="'+IV+'" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<g stroke="'+OUT+'" stroke-width="4" fill="url(#gSteel)">'+
+     '<rect x="-7" y="-56" width="14" height="16" rx="3"/><rect x="-7" y="40" width="14" height="16" rx="3"/>'+
+     '<rect x="-56" y="-7" width="16" height="14" rx="3"/><rect x="40" y="-7" width="16" height="14" rx="3"/>'+
+     '<rect x="27" y="-45" width="14" height="16" rx="3" transform="rotate(45 34 -37)"/>'+
+     '<rect x="-41" y="29" width="14" height="16" rx="3" transform="rotate(45 -34 37)"/>'+
+     '<rect x="27" y="29" width="14" height="16" rx="3" transform="rotate(-45 34 37)"/>'+
+     '<rect x="-41" y="-45" width="14" height="16" rx="3" transform="rotate(-45 -34 -37)"/></g>'+
+     '<path d="M -26 -26 A 36 36 0 0 1 6 -34" stroke="#fff" stroke-opacity=".5" stroke-width="4" fill="none" stroke-linecap="round"/>',
+ wood:'<rect x="-52" y="-28" width="104" height="56" rx="8" fill="url(#gWoodH)" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<circle cx="-18" cy="0" r="9" fill="none" stroke="#8a6239" stroke-width="4"/>'+
+     '<circle cx="24" cy="0" r="5" fill="none" stroke="#8a6239" stroke-width="3"/>',
+ ball:'<circle r="38" fill="url(#gBlue)" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<path d="M -20 -22 A 30 30 0 0 1 8 -30" stroke="#fff" stroke-opacity=".45" stroke-width="4" fill="none" stroke-linecap="round"/>',
+ cap:'<rect x="-40" y="-26" width="80" height="52" rx="12" fill="url(#gBlue)" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<rect x="-28" y="-18" width="18" height="7" rx="3" fill="#fff" opacity=".45"/>',
+ leaf:'<path d="M -48 0 Q 0 -58 52 -10 Q 10 48 -48 0 Z" fill="url(#gLeaf)" stroke="'+OUT+'" stroke-width="5"/>'+
+     '<path d="M -42 0 L 38 -8" stroke="'+OUT+'" stroke-width="4" fill="none"/>',
+ magnet:'<rect x="-70" y="-75" width="140" height="140" fill="transparent"/>'+
+     '<path d="M -40 -52 V 10 A 40 40 0 0 0 40 10 V -52" fill="none" stroke="'+OUT+'" stroke-width="40"/>'+
+     '<path d="M -40 -52 V 10 A 40 40 0 0 0 40 10 V -52" fill="none" stroke="url(#gRed)" stroke-width="26"/>'+
+     '<rect x="-54" y="-64" width="28" height="22" rx="4" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'+
+     '<rect x="26" y="-64" width="28" height="22" rx="4" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="4"/>'
+};
+const ITEMS={
+ key:{metal:true,name:'المفتاح'}, spoon:{metal:true,name:'الملعقة'}, clip:{metal:true,name:'المشبك'},
+ nail:{metal:true,name:'المسمار'}, bolt:{metal:true,name:'المسمار الكبير'}, gear:{metal:true,name:'الترس'},
+ wood:{metal:false,name:'قطعة الخشب'}, ball:{metal:false,name:'الكرة'}, cap:{metal:false,name:'الغطاء البلاستيك'},
+ leaf:{metal:false,name:'الورقة'}
+};
+
+/* ============ عناصر ============ */
+function mkItem(parent,key,x,y,scale,opts){
+  opts=opts||{};
+  const g=el('g',{'data-drag':'item','data-key':key,class:'it'});
+  const sc=el('g',{class:'sc'});
+  const w=el('g',{class:'wig'});
+  w.innerHTML='<ellipse cx="0" cy="40" rx="'+(56*scale)+'" ry="'+(11*scale)+'" fill="#22304a" opacity=".10"/>'+
+              '<g transform="scale('+scale+')">'+(opts.hit?'<rect x="-140" y="-100" width="280" height="200" fill="transparent"/>':'')+DRAW[key]+'</g>';
+  sc.appendChild(w); g.appendChild(sc); parent.appendChild(g);
+  if(opts.murky){g.setAttribute('opacity','.6');g.setAttribute('filter','url(#fMurk)');}
+  const o={id:key,key:key,metal:ITEMS[key].metal,name:ITEMS[key].name,x:x,y:y,el:g,sc:sc,wig:w,scale:scale,attached:false,home:{x:x,y:y}};
+  tf(g,x,y,1);
+  return o;
+}
+function mkMagnet(parent,x,y,scale){
+  scale=scale||1;
+  const g=el('g',{'data-drag':'magnet',class:'it'});
+  const sc=el('g',{class:'sc'});
+  sc.innerHTML='<circle r="78" fill="transparent"/>'+
+               '<ellipse cx="0" cy="58" rx="62" ry="12" fill="#22304a" opacity=".10"/>'+
+               '<g transform="scale('+scale+') rotate(180)">'+DRAW.magnet+'</g>';
+  g.appendChild(sc); parent.appendChild(g);
+  const o={x:x,y:y,el:g,scale:scale};
+  tf(g,x,y,1);
+  return o;
+}
+function fieldGroup(parent){
+  const g=el('g',{class:'field'});
+  g.innerHTML='<circle class="fa" r="100" fill="none" stroke="'+SIG+'" stroke-width="4" opacity=".32"/>'+
+              '<circle class="fa" r="76" fill="none" stroke="'+SIG+'" stroke-width="4" opacity=".5"/>'+
+              '<circle class="fa" r="52" fill="none" stroke="'+SIG+'" stroke-width="4" opacity=".68"/>';
+  parent.appendChild(g);
+  return g;
+}
+function puffAt(parent,x,y){
+  const g=el('g',{class:'puff'});
+  g.innerHTML='<circle r="24" fill="none" stroke="'+OUT+'" stroke-width="5" opacity=".8"/>'+
+              '<circle r="44" fill="none" stroke="'+OUT+'" stroke-width="4" opacity=".45"/>';
+  svg.appendChild(g); tf(g,x,y,1);
+  setTimeout(function(){if(g.parentNode)g.parentNode.removeChild(g);},900);
+}
+function shake(o){
+  o.wig.classList.remove('wig');
+  void o.wig.getBoundingClientRect();
+  o.wig.classList.add('wig');
+  setTimeout(function(){o.wig.classList.remove('wig');},600);
+}
+
+/* ============ الإطار العام ============ */
+const GOAL={
+ 1:'اسحب المغناطيس في الحوض، ولمّ الحديد كله في الصينية',
+ 2:'حطّ القطعة في مكانها قبل ما تشغّل المغناطيس',
+ 3:'دوّر المغناطيس في الأماكن التلاتة، وشغّل الماكينة'
+};
+function chrome(goalText,stageIdx){
+  const dots=[1,2,3].map(function(i){
+    const on=i===stageIdx, done=i<stageIdx;
+    return '<circle cx="'+(1120+i*24)+'" cy="702" r="7" fill="'+(on||done?SIG:'none')+'" stroke="'+OUT+'" stroke-width="2.5"/>';
+  }).join('');
+  return '<rect width="1280" height="720" fill="url(#gWall)"/>'+
+    '<rect x="9" y="9" width="1262" height="702" rx="24" fill="none" stroke="'+OUT+'" stroke-width="8"/>'+
+    '<text x="640" y="64" text-anchor="middle" font-size="30" font-weight="700" fill="'+OUT+'">'+goalText+'</text>'+
+    '<g data-act="hint" style="cursor:pointer"><circle cx="72" cy="52" r="28" fill="#fff" stroke="'+OUT+'" stroke-width="5"/>'+
+      '<path d="M 72 38 a 10 10 0 0 1 6 18 v 4 h -12 v -4 a 10 10 0 0 1 6 -18 Z" fill="'+SIG+'" stroke="'+OUT+'" stroke-width="3"/>'+
+      '<rect x="66" y="62" width="12" height="5" rx="2" fill="'+OUT+'"/></g>'+
+    '<g data-act="reset" style="cursor:pointer"><circle cx="1208" cy="52" r="28" fill="#fff" stroke="'+OUT+'" stroke-width="5"/>'+
+      '<path d="M 1196 52 a 12 12 0 1 1 4 9" fill="none" stroke="'+OUT+'" stroke-width="4" stroke-linecap="round"/>'+
+      '<path d="M 1194 44 l 3 9 l 9 -3" fill="none" stroke="'+OUT+'" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></g>'+
+    dots;
+}
+function bindChrome(){
+  svg.querySelectorAll('[data-act]').forEach(function(n){
+    n.addEventListener('pointerdown',function(e){
+      e.stopPropagation();
+      const a=n.getAttribute('data-act');
+      if(a==='hint')hint();
+      if(a==='reset')resetStage();
+    });
+  });
+}
+function hint(){
+  if(state.stage===1)speak('الحديد بس هو اللي بيلتصق بالمغناطيس، الخشب والبلاستيك لأ');
+  else if(state.stage===2)speak('فكّر: الحديد هو اللي بيتجذب، والباقي لأ');
+  else if(state.stage===3)speak('الحديد مستخبي تحت الرمل وفي المية وورا اللوح');
+  else speak('اختر المرحلة');
+}
+function resetStage(){
+  if(state.stage===1)startStage1();
+  else if(state.stage===2)startStage2();
+  else if(state.stage===3)startStage3();
+  else renderMap();
+}
+
+/* ============ المنيو ============ */
+function renderMenu(){
+  state.screen='menu';state.stage=0;
+  svg.innerHTML=DEFS+
+   '<rect width="1280" height="720" fill="url(#gWall)"/>'+
+   '<rect x="9" y="9" width="1262" height="702" rx="24" fill="none" stroke="'+OUT+'" stroke-width="8"/>'+
+   '<text x="640" y="196" text-anchor="middle" font-size="76" font-weight="700" fill="'+OUT+'">عالم المغناطيس</text>'+
+   '<text x="640" y="248" text-anchor="middle" font-size="28" fill="#5b6a86">الوحدة السابعة — لعبة واحدة</text>'+
+   '<g transform="translate(640,404)"><ellipse cx="0" cy="86" rx="120" ry="16" fill="#22304a" opacity=".10"/>'+
+     '<g transform="scale(1.5)">'+DRAW.magnet+'</g></g>'+
+   '<g data-act="play" style="cursor:pointer">'+
+     '<rect x="490" y="566" width="300" height="96" rx="30" fill="'+OUT+'" stroke="'+OUT+'" stroke-width="6"/>'+
+     '<text x="640" y="631" text-anchor="middle" font-size="42" font-weight="700" fill="#fff">العب</text></g>';
+  svg.querySelector('[data-act="play"]').addEventListener('pointerdown',function(e){e.stopPropagation();ac();renderMap();});
+  speak('عالم المغناطيس');
+}
+
+/* ============ الخريطة ============ */
+const STAGES=[{n:'صياد الحديد',g:'اسحب المغناطيس ولمّ الحديد'},{n:'قبل ما ألمس',g:'قرّر قبل ما تجرّب'},{n:'الورشة المقفولة',g:'افتح الورشة بالمغناطيس'}];
+function renderMap(){
+  state.screen='map';state.stage=0;
+  const done=state.done||0;
+  let tiles='';
+  for(let i=0;i<3;i++){
+    const x=200+i*320, unlocked=i<=done;
+    tiles+='<g data-go="'+(i+1)+'" style="cursor:'+(unlocked?'pointer':'default')+'">'+
+      '<rect x="'+x+'" y="250" width="280" height="300" rx="30" fill="'+(unlocked?'#fff':'#ece4d4')+'" stroke="'+OUT+'" stroke-width="6" opacity="'+(unlocked?1:.6)+'"/>'+
+      '<circle cx="'+(x+140)+'" cy="330" r="34" fill="'+(i<done?SIG:'none')+'" stroke="'+OUT+'" stroke-width="5"/>'+
+      '<text x="'+(x+140)+'" y="342" text-anchor="middle" font-size="32" font-weight="700" fill="'+(i<done?'#fff':OUT)+'">'+(i+1)+'</text>'+
+      '<text x="'+(x+140)+'" y="412" text-anchor="middle" font-size="30" font-weight="700" fill="'+OUT+'">'+STAGES[i].n+'</text>'+
+      '<text x="'+(x+140)+'" y="458" text-anchor="middle" font-size="21" fill="#5b6a86">'+STAGES[i].g+'</text>'+
+      (unlocked?'':'<path d="M '+(x+128)+' 520 h 24 v 20 h -24 Z M '+(x+132)+' 520 v -8 a 8 8 0 0 1 16 0 v 8" fill="none" stroke="'+OUT+'" stroke-width="4"/>')+
+      '</g>';
+  }
+  svg.innerHTML=DEFS+
+   '<rect width="1280" height="720" fill="url(#gWall)"/>'+
+   '<rect x="9" y="9" width="1262" height="702" rx="24" fill="none" stroke="'+OUT+'" stroke-width="8"/>'+
+   '<text x="640" y="120" text-anchor="middle" font-size="40" font-weight="700" fill="'+OUT+'">اختر المرحلة</text>'+
+   tiles+
+   '<g data-act="back" style="cursor:pointer"><rect x="40" y="628" width="150" height="70" rx="22" fill="#fff" stroke="'+OUT+'" stroke-width="5"/>'+
+   '<text x="115" y="674" text-anchor="middle" font-size="26" font-weight="700" fill="'+OUT+'">رجوع</text></g>';
+  svg.querySelectorAll('[data-go]').forEach(function(n){
+    n.addEventListener('pointerdown',function(e){
+      e.stopPropagation();
+      const k=+n.getAttribute('data-go');
+      if(k>done+1){speak('المرحلة دي مقفولة، خلّص اللي قبلها');return;}
+      if(k===1)startStage1();else if(k===2)startStage2();else startStage3();
+    });
+  });
+  svg.querySelector('[data-act="back"]').addEventListener('pointerdown',function(e){e.stopPropagation();renderMenu();});
+  speak('اختر المرحلة');
+}
+
+/* ============ المرحلة 1: صياد الحديد ============ */
+const S1_METAL=[['key',300,230],['spoon',590,215],['clip',905,300],['nail',520,400]];
+const S1_DECOY=[['wood',790,175],['ball',430,335],['cap',1080,400]];
+const TRAY={x:60,y:566,w:460,h:132};
+const SLOTS=[[120,632],[230,632],[340,632],[450,632]];
+function startStage1(){
+  state.screen='stage';state.stage=1;state.collected=0;state.attached=[];state.busy=false;
+  svg.innerHTML=DEFS+chrome(GOAL[1],1)+
+   '<rect x="70" y="96" width="1140" height="436" rx="34" fill="url(#gSand)" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<rect x="88" y="114" width="1104" height="400" rx="26" fill="url(#gWater)" opacity=".72"/>'+
+   '<path d="M 120 200 Q 320 190 520 204 T 920 200 T 1160 210" stroke="#fff" stroke-opacity=".45" stroke-width="4" fill="none"/>'+
+   '<rect x="'+TRAY.x+'" y="'+TRAY.y+'" width="'+TRAY.w+'" height="'+TRAY.h+'" rx="24" fill="url(#gWood)" stroke="'+OUT+'" stroke-width="6"/>'+
+   SLOTS.map(function(p){return '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="30" fill="#00000012" stroke="'+OUT+'" stroke-width="4" stroke-opacity=".55"/>';}).join('');
+  const dyn=el('g');svg.appendChild(dyn);
+  state.items=[];
+  S1_METAL.forEach(function(a){state.items.push(mkItem(dyn,a[0],a[1],a[2],1,{murky:true}));});
+  S1_DECOY.forEach(function(a){state.items.push(mkItem(dyn,a[0],a[1],a[2],1,{murky:true}));});
+  state.field=fieldGroup(dyn);
+  state.magnet=mkMagnet(dyn,1070,620,1);
+  bindChrome();
+  speak(GOAL[1]);
+}
+function s1Power(){return 100+state.collected*16;}
+function s1Update(){
+  const m=state.magnet, R=s1Power();
+  tf(state.field,m.x,m.y,1);
+  state.field.querySelectorAll('.fa').forEach(function(c,i){c.setAttribute('r',Math.round(R*(0.52+i*0.24)));});
+  state.items.forEach(function(o){
+    if(o.collected)return;
+    const d=dist(o,m);
+    if(o.metal&&!o.attached&&d<R){o.attached=true;o.el.removeAttribute('filter');o.el.setAttribute('opacity','1');state.attached.push(o);sClick();}
+    if(!o.metal&&!o.attached&&d<R*1.02&&!o.cool){
+      o.cool=true;shake(o);puffAt(state.field.parentNode,o.x,o.y+10);sPuff();
+      setTimeout(function(){o.cool=false;},900);
+    }
+  });
+  state.attached.forEach(function(o,i){
+    const n=state.attached.length, off=(i-(n-1)/2)*80;
+    o.x=m.x+off;o.y=m.y+72+(i%2)*34;tf(o.el,o.x,o.y,0.82);
+  });
+}
+function inTray(m){return m.x>TRAY.x&&m.x<TRAY.x+TRAY.w&&m.y>TRAY.y-40&&m.y<TRAY.y+TRAY.h+40;}
+function s1Release(){
+  if(!state.attached.length)return;
+  if(!inTray(state.magnet)){speak('نزّل المغناطيس على الصينية عشان تجمع الحديد');return;}
+  const list=state.attached.slice();state.attached=[];
+  list.forEach(function(o,i){
+    const idx=state.collected+i;
+    if(idx>=SLOTS.length)return;
+    o.el.classList.add('anim');tf(o.el,SLOTS[idx][0],SLOTS[idx][1],0.45);
+    o.collected=true;
+  });
+  state.collected+=list.length;
+  sClick();
+  state.magnet.el.classList.add('anim');tf(state.magnet.el,1070,620,1);state.magnet.x=1070;state.magnet.y=620;
+  setTimeout(function(){state.magnet.el.classList.remove('anim');},560);
+  setTimeout(function(){
+    if(state.collected>=4){
+      sBell();
+      state.done=Math.max(state.done||0,1);
+      overlay('أحسنت!','جمعت الحديد كله في الصينية','التالي',function(){startStage2();});
+    }else{
+      speak('جمعت '+state.collected+' من الحديد، فاضل الباقي');
+    }
+  },560);
+}
+
+/* ============ المرحلة 2: قبل ما ألمس ============ */
+const S2=['key','wood','spoon','ball','clip','leaf','nail','cap'];
+const ZY={x:880,y:250,w:330,h:310};
+const ZN={x:70,y:250,w:330,h:310};
+function startStage2(){
+  state.screen='stage';state.stage=2;state.s2i=0;state.guess=null;state.busy=false;state.dots=[];
+  svg.innerHTML=DEFS+chrome(GOAL[2],2)+
+   '<rect x="'+ZY.x+'" y="'+ZY.y+'" width="'+ZY.w+'" height="'+ZY.h+'" rx="26" fill="#fff" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<text x="'+(ZY.x+ZY.w/2)+'" y="'+(ZY.y+58)+'" text-anchor="middle" font-size="34" font-weight="700" fill="'+OUT+'">يلتصق</text>'+
+   '<g transform="translate('+(ZY.x+ZY.w/2)+','+(ZY.y+148)+') scale(.55)">'+DRAW.magnet+'</g>'+
+   '<rect x="'+ZN.x+'" y="'+ZN.y+'" width="'+ZN.w+'" height="'+ZN.h+'" rx="26" fill="#fff" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<text x="'+(ZN.x+ZN.w/2)+'" y="'+(ZN.y+58)+'" text-anchor="middle" font-size="34" font-weight="700" fill="'+OUT+'">لا يلتصق</text>'+
+   '<g transform="translate('+(ZN.x+ZN.w/2)+','+(ZN.y+148)+') scale(.55)"><g opacity=".45">'+DRAW.magnet+'</g>'+
+     '<line x1="-52" y1="-52" x2="52" y2="52" stroke="'+OUT+'" stroke-width="8" stroke-linecap="round"/></g>'+
+   '<ellipse cx="640" cy="520" rx="150" ry="22" fill="#22304a" opacity=".10"/>'+
+   '<rect x="520" y="520" width="240" height="26" rx="10" fill="url(#gWood)" stroke="'+OUT+'" stroke-width="5"/>'+
+   '<g data-act="run" style="cursor:pointer">'+
+     '<rect id="runBtn" x="470" y="596" width="340" height="92" rx="28" fill="#9aa2ad" stroke="'+OUT+'" stroke-width="6"/>'+
+     '<text id="runTxt" x="640" y="657" text-anchor="middle" font-size="34" font-weight="700" fill="#ffffff">شغّل المغناطيس</text></g>'+
+   [0,1,2,3,4,5,6,7].map(function(i){return '<circle id="d'+i+'" cx="'+(544+i*28)+'" cy="128" r="9" fill="none" stroke="'+OUT+'" stroke-width="3"/>';}).join('');
+  const dyn=el('g');svg.appendChild(dyn);state.dyn=dyn;
+  bindChrome();
+  svg.querySelector('[data-act="run"]').addEventListener('pointerdown',function(e){e.stopPropagation();runS2();});
+  s2Next();
+}
+function s2Next(){
+  if(state.s2i>=S2.length){
+    state.done=Math.max(state.done||0,2);sBell();
+    overlay('أحسنت!','عرفت قبل ما تجرّب','التالي',function(){startStage3();});
+    return;
+  }
+  state.guess=null;state.busy=false;
+  const key=S2[state.s2i];
+  if(state.piece&&state.piece.el.parentNode)state.piece.el.parentNode.removeChild(state.piece.el);
+  const p=mkItem(state.dyn,key,640,430,1.15,{hit:true});
+  state.piece=p;
+  state.piece.el.classList.add('anim');
+  tf(state.piece.el,640,430,1.15);
+  setRun(false);
+  speak(p.name+'. هل يلتصق بالمغناطيس؟');
+}
+function setRun(on){
+  const b=$('runBtn'),t=$('runTxt');
+  if(!b)return;
+  b.setAttribute('fill',on?OUT:'#9aa2ad');
+  t.setAttribute('fill','#fff');
+}
+function zoneOf(p){
+  if(p.x>ZY.x&&p.x<ZY.x+ZY.w&&p.y>ZY.y&&p.y<ZY.y+ZY.h)return 'yes';
+  if(p.x>ZN.x&&p.x<ZN.x+ZN.w&&p.y>ZN.y&&p.y<ZN.y+ZN.h)return 'no';
+  return null;
+}
+function s2Drop(){
+  const p=state.piece;if(!p||state.busy)return;
+  const z=zoneOf(p);
+  if(!z){p.el.classList.add('anim');tf(p.el,640,430,1.15);return;}
+  state.guess=z;
+  const zx=z==='yes'?ZY.x+ZY.w/2:ZN.x+ZN.w/2, zy=ZY.y+ZY.h-62;
+  p.x=zx;p.y=zy;
+  p.el.classList.add('anim');tf(p.el,zx,zy,0.8);
+  setRun(true);
+  speak(z==='yes'?'قرارك: يلتصق':'قرارك: لا يلتصق');
+}
+function runS2(){
+  if(state.guess===null||state.busy)return;
+  state.busy=true;setRun(false);
+  const p=state.piece;
+  p.x=640;p.y=430;
+  p.el.classList.add('anim');tf(p.el,640,430,1.15);
+  setTimeout(function(){
+    // المغناطيس ينزل من فوق
+    const mg=mkMagnet(state.dyn,640,300,0.9);
+    state.field=fieldGroup(state.dyn);
+    tf(state.field,640,300,1);
+    state.field.classList.add('on');
+    sClick();
+    setTimeout(function(){s2Result(mg);},520);
+  },480);
+}
+function s2Result(mg){
+  const p=state.piece, metal=p.metal, z=state.guess;
+  const right=(metal&&z==='yes')||(!metal&&z==='no');
+  if(metal){
+    p.el.classList.add('anim');tf(p.el,640,352,0.82);
+    sClick();
+  }else{
+    shake(p);puffAt(state.dyn,p.x,p.y+10);sPuff();
+  }
+  // نقطة النتيجة
+  const d=$('d'+state.s2i);
+  if(d){d.setAttribute('fill',right?SIG:'none');d.setAttribute('stroke-width',right?'3':'4');}
+  speak(metal?'ده حديد، المغناطيس بيجذبه':p.name+': ده مش حديد، المغناطيس مش بيجذبه');
+  setTimeout(function(){
+    if(state.field){state.field.classList.remove('on');}
+    if(mg&&mg.el.parentNode)mg.el.parentNode.removeChild(mg.el);
+    state.s2i++;
+    s2Next();
+  },1700);
+}
+
+/* ============ المرحلة 3: الورشة المقفولة ============ */
+const PLACES=[
+  {id:'sand',x:90,y:420,w:280,h:170,hidden:'gear',hx:210,hy:505,decoy:'cap',dx:310,dy:560},
+  {id:'water',x:410,y:420,w:280,h:170,hidden:'bolt',hx:530,hy:505,decoy:'wood',dx:630,dy:560},
+  {id:'board',x:730,y:420,w:280,h:170,hidden:'key',hx:850,hy:505,decoy:'leaf',dx:950,dy:560}
+];
+const MACH={x:470,y:110,w:340,h:230};
+const SOCK=[[540,300],[640,300],[740,300]];
+function startStage3(){
+  state.screen='stage';state.stage=3;state.found=0;state.attached=[];state.busy=false;state.done3=false;
+  svg.innerHTML=DEFS+chrome(GOAL[3],3)+
+   // الماكينة
+   '<rect x="'+MACH.x+'" y="'+MACH.y+'" width="'+MACH.w+'" height="'+MACH.h+'" rx="22" fill="#e7dcc6" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<g transform="translate(560,185)"><g id="mGearG">'+DRAW.gear+'</g></g>'+
+   '<rect x="615" y="176" width="150" height="18" rx="6" fill="#d9cdb6" stroke="'+OUT+'" stroke-width="4"/>'+
+   '<path id="belt" d="M 620 185 H 760" stroke="'+OUT+'" stroke-width="6" stroke-dasharray="12 10"/>'+
+   '<circle id="lamp" cx="770" cy="140" r="16" fill="#cfc6b2" stroke="'+OUT+'" stroke-width="4"/>'+
+   SOCK.map(function(p,i){return '<circle id="sock'+i+'" cx="'+p[0]+'" cy="'+p[1]+'" r="24" fill="#00000012" stroke="'+OUT+'" stroke-width="4" stroke-opacity=".6"/>';}).join('')+
+   // الباب
+   '<rect x="1050" y="110" width="180" height="300" rx="14" fill="#e7dcc6" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<rect id="doorIn" x="1062" y="122" width="156" height="276" rx="10" fill="#f0e2c6"/>'+
+   '<rect x="1092" y="300" width="96" height="70" rx="8" fill="url(#gSteel)" stroke="'+OUT+'" stroke-width="5"/>'+
+   '<rect x="1092" y="300" width="96" height="18" rx="6" fill="#aab6c0" stroke="'+OUT+'" stroke-width="4"/>'+
+   '<clipPath id="doorClip"><rect x="1052" y="112" width="176" height="296" rx="12"/></clipPath>'+
+   '<g clip-path="url(#doorClip)"><g id="doorLeaf"><rect x="1050" y="110" width="180" height="300" rx="14" fill="url(#gBlue)" stroke="'+OUT+'" stroke-width="6"/>'+
+     '<rect x="1196" y="248" width="16" height="26" rx="4" fill="'+IV+'" stroke="'+OUT+'" stroke-width="3"/></g></g>'+
+   // الأماكن
+   '<rect x="90" y="420" width="280" height="170" rx="18" fill="url(#gSand)" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<text x="230" y="412" text-anchor="middle" font-size="22" fill="#5b6a86">رمل</text>'+
+   '<rect x="410" y="420" width="280" height="170" rx="18" fill="url(#gWater)" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<text x="550" y="412" text-anchor="middle" font-size="22" fill="#5b6a86">ماء</text>'+
+   '<rect x="730" y="420" width="280" height="170" rx="18" fill="url(#gWood)" stroke="'+OUT+'" stroke-width="6"/>'+
+   '<text x="870" y="412" text-anchor="middle" font-size="22" fill="#5b6a86">لوح خشب</text>'+
+   '<g data-act="power" style="cursor:pointer"><rect id="powBtn" x="470" y="612" width="340" height="88" rx="28" fill="#9aa2ad" stroke="'+OUT+'" stroke-width="6"/>'+
+     '<text x="640" y="670" text-anchor="middle" font-size="34" font-weight="700" fill="#fff">شغّل الماكينة</text></g>';
+  const dyn=el('g');svg.appendChild(dyn);state.dyn=dyn;
+  // العناصر المستخبية
+  state.hidden=[];
+  PLACES.forEach(function(pl){
+    const h=mkItem(dyn,pl.hidden,pl.hx,pl.hy,0.95,{});
+    h.el.setAttribute('opacity','0');h.found=false;h.place=pl.id;state.hidden.push(h);
+    const d=mkItem(dyn,pl.decoy,pl.dx,pl.dy,0.9,{});
+    d.el.setAttribute('opacity','0');d.decoy=true;d.place=pl.id;state.hidden.push(d);
+  });
+  state.field=fieldGroup(dyn);
+  state.magnet=mkMagnet(dyn,1140,646,1);
+  bindChrome();
+  svg.querySelector('[data-act="power"]').addEventListener('pointerdown',function(e){e.stopPropagation();powerOn();});
+  speak(GOAL[3]);
+}
+function s3Update(){
+  const m=state.magnet,R=110;
+  tf(state.field,m.x,m.y,1);
+  state.field.querySelectorAll('.fa').forEach(function(c,i){c.setAttribute('r',Math.round(R*(0.52+i*0.24)));});
+  state.hidden.forEach(function(o){
+    if(o.found||o.attached)return;
+    const d=dist(o,m);
+    if(d<R*0.95){
+      if(o.decoy){
+        if(!o.cool){o.cool=true;o.el.setAttribute('opacity','1');shake(o);puffAt(state.dyn,o.x,o.y);sPuff();
+          setTimeout(function(){if(!o.attached)o.el.setAttribute('opacity','0');o.cool=false;},800);}
+      }else{
+        o.found=true;o.attached=true;o.el.setAttribute('opacity','1');sClick();
+        state.attached.push(o);
+      }
+    }
+  });
+  state.attached.forEach(function(o,i){
+    const n=state.attached.length,off=(i-(n-1)/2)*80;
+    o.x=m.x+off;o.y=m.y+72+(i%2)*34;tf(o.el,o.x,o.y,0.82);
+  });
+}
+function inMachine(m){return m.x>MACH.x-40&&m.x<MACH.x+MACH.w+40&&m.y>MACH.y-40&&m.y<MACH.y+MACH.h+70;}
+function s3Release(){
+  if(!state.attached.length)return;
+  if(!inMachine(state.magnet)){speak('نزّل المغناطيس على الماكينة');return;}
+  const list=state.attached.slice();state.attached=[];
+  list.forEach(function(o,i){
+    const idx=state.found+i;
+    if(idx>=SOCK.length)return;
+    o.el.classList.add('anim');tf(o.el,SOCK[idx][0],SOCK[idx][1],0.45);
+    o.attached=false;o.collected=true;
+  });
+  state.found+=list.length;
+  sClick();
+  state.magnet.el.classList.add('anim');tf(state.magnet.el,1140,646,1);state.magnet.x=1140;state.magnet.y=646;
+  setTimeout(function(){state.magnet.el.classList.remove('anim');},560);
+  if(state.found>=3){$('powBtn').setAttribute('fill',OUT);speak('القطع كملت، دوس شغّل الماكينة');}
+}
+function powerOn(){
+  if(state.found<3||state.busy)return;
+  state.busy=true;
+  $('powBtn').setAttribute('fill','#9aa2ad');
+  const g=$('mGearG');if(g)g.classList.add('gearspin');
+  const b=$('belt');if(b)b.classList.add('beltmoving');
+  setTimeout(function(){$('lamp').setAttribute('fill',SIG);},700);
+  setTimeout(function(){
+    const leaf=$('doorLeaf');
+    if(leaf){leaf.classList.add('anim');leaf.style.transform='translate(0px,-300px)';}
+  },1200);
+  setTimeout(function(){
+    sBell();
+    state.done=3;
+    overlay('أحسنت!','الورشة فتحت، والحديد اللي جمعته شغّل الماكينة','من الأول',function(){state.done=3;renderMap();});
+  },2100);
+}
+
+/* ============ السحب ============ */
+function pt(e){
+  const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;
+  return p.matrixTransform(svg.getScreenCTM().inverse());
+}
+svg.addEventListener('pointerdown',function(e){
+  ac();
+  const t=e.target.closest('[data-drag]');
+  if(!t)return;
+  const kind=t.getAttribute('data-drag');
+  if(kind==='magnet'){
+    if(!state.magnet)return;
+    const p=pt(e);
+    state.drag={kind:'magnet',ox:p.x-state.magnet.x,oy:p.y-state.magnet.y};
+    svg.setPointerCapture(e.pointerId);
+    state.field.classList.add('on');
+    return;
+  }
+  if(kind==='item'&&state.stage===2&&!state.busy&&state.piece){
+    const p=pt(e);
+    state.drag={kind:'piece',ox:p.x-state.piece.x,oy:p.y-state.piece.y};
+    svg.setPointerCapture(e.pointerId);
+  }
+});
+svg.addEventListener('pointermove',function(e){
+  if(!state.drag)return;
+  const p=pt(e);
+  if(state.drag.kind==='magnet'){
+    const m=state.magnet;
+    m.x=clamp(p.x-state.drag.ox,80,1200);
+    m.y=clamp(p.y-state.drag.oy,110,660);
+    tf(m.el,m.x,m.y,1);
+    if(state.stage===1)s1Update();
+    if(state.stage===3)s3Update();
+  }else if(state.drag.kind==='piece'){
+    const o=state.piece;
+    o.x=clamp(p.x-state.drag.ox,90,1190);
+    o.y=clamp(p.y-state.drag.oy,160,650);
+    o.el.classList.remove('anim');
+    tf(o.el,o.x,o.y,1.6);
+  }
+});
+svg.addEventListener('pointerup',function(){
+  if(!state.drag)return;
+  const k=state.drag.kind;state.drag=null;
+  if(k==='magnet'){
+    if(state.field)state.field.classList.remove('on');
+    if(state.stage===1)s1Release();
+    if(state.stage===3)s3Release();
+  }else if(k==='piece'){
+    s2Drop();
+  }
+});
+svg.addEventListener('pointercancel',function(){state.drag=null;if(state.field)state.field.classList.remove('on');});
+
+/* ============ نافذة ============ */
+function overlay(title,text,btn,onNext){
+  $('ovT').textContent=title;
+  $('ovP').textContent=text;
+  $('ovStar').innerHTML='<svg width="76" height="76" viewBox="-50 -50 100 100"><path d="M 0 -42 L 12 -14 L 42 -12 L 19 8 L 26 38 L 0 22 L -26 38 L -19 8 L -42 -12 L -12 -14 Z" fill="'+SIG+'" stroke="'+OUT+'" stroke-width="4" stroke-linejoin="round"/></svg>';
+  const b=$('ovB');b.innerHTML='';
+  const bt=document.createElement('button');bt.textContent=btn;bt.onclick=function(){$('ov').classList.remove('show');onNext();};
+  b.appendChild(bt);
+  $('ov').classList.add('show');
+  sBell();speak(title);
+}
+
+/* ============ البداية ============ */
+renderMenu();
+</script>
+</body>
+</html>
