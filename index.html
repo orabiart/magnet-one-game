@@ -363,9 +363,10 @@ function drawTray(){
   const tl=Tx({x:220,y:456,'text-anchor':'middle','font-size':22,'font-weight':700,fill:C.ink2,'font-family':'inherit'});
   tl.textContent='الصينية'; bgG.appendChild(tl);
   S.slots=[];
+  const SLOT=[[140,522],[252,522],[140,608],[252,608]];
   for(let i=0;i<4;i++){
-    const x=126+i*72,y=566;
-    bgG.appendChild(Ci({cx:x,cy:y,r:27,fill:C.ivory,'fill-opacity':0.55,stroke:C.ink,'stroke-width':3,'stroke-opacity':0.6}));
+    const x=SLOT[i][0],y=SLOT[i][1];
+    bgG.appendChild(Ci({cx:x,cy:y,r:31,fill:C.ivory,'fill-opacity':0.6,stroke:C.ink,'stroke-width':3,'stroke-opacity':0.6}));
     S.slots.push({x,y,filled:false});
   }
 }
@@ -394,7 +395,7 @@ function yard1(){
 function inTray(x,y){ return x>64&&x<376&&y>460&&y<668; }
 function attach(it){
   it.state='attached'; S.attached.push(it); sfx.click();
-  it.scale=0.95;
+  it.scale=0.78;
   try{ if(it.g.parentNode!==topG) topG.appendChild(it.g); }catch(e){}
 }
 function wobble(it,now){
@@ -412,7 +413,7 @@ function deliver(){
   sfx.clunk();
   setTimeout(()=>{
     if(token!==S.token)return;
-    list.forEach(it=>{ if(it.state==='fly'){ it.state='done'; it.x=it.target.x; it.y=it.target.y; it.scale=0.95; it.rot=0; moveItem(it); } });
+    list.forEach(it=>{ if(it.state==='fly'){ it.state='done'; it.x=it.target.x; it.y=it.target.y; it.scale=0.78; it.rot=0; moveItem(it); } });
     S.delivered+=list.filter(i=>i.state==='done').length;
     S.trips++;
     sfx.chime(Math.min(3,list.length));
@@ -661,7 +662,7 @@ function scanField(now){
 function tickItems(now){
   const n=S.attached.length;
   S.attached.forEach((it,i)=>{
-    const tx=S.magnet.x+(i-(n-1)/2)*74, ty=S.magnet.y+78;
+    const tx=S.magnet.x+(i-(n-1)/2)*80, ty=S.magnet.y+68+(i%2)*30;
     it.x=lerp(it.x,tx,0.4); it.y=lerp(it.y,ty,0.4);
     it.rot=lerp(it.rot,(i-(n-1)/2)*6,0.3);
     it.g.style.opacity=1; moveItem(it);
