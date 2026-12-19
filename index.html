@@ -1,4 +1,4 @@
-<!-- magnet-one-game build 2026-12-19T18:12 EET -->
+<!-- magnet-one-game build 2026-12-19T18:15 EET -->
 <!doctype html>
 <html dir="rtl" lang="ar">
 <head>
@@ -87,18 +87,27 @@ function newRound(yardIndex){
   spawnPieces(R);
 }
 function rnd(a,b){ return a + Math.random()*(b-a); }
+function safeSpot(x,y){
+  // keep pieces out of the hint pill and off the drop pad
+  if(x>430 && x<850 && y>580) y=560;
+  if(x<340 && y>300 && y<520) y=560;
+  return [x,y];
+}
 function spawnPieces(r){
   const kinds = ["can","bolt","gear","nut","pipe","plank","bottle","paper"];
   for(let i=0;i<r.ydef.iron;i++){
-    r.pieces.push({kind:kinds[i%5], x:rnd(360,1210), y:rnd(215,655), iron:true, heavy:false,
+    const [sx,sy]=safeSpot(rnd(360,1210),rnd(215,655));
+    r.pieces.push({kind:kinds[i%5], x:sx, y:sy, iron:true, heavy:false,
                    vx:0, vy:0, rot:rnd(-.4,.4), spin:0, got:false});
   }
   for(let i=0;i<r.ydef.other;i++){
-    r.pieces.push({kind: i%2? "plank":"bottle", x:rnd(360,1210), y:rnd(215,655), iron:false, heavy:false,
+    const [ox,oy]=safeSpot(rnd(360,1210),rnd(215,655));
+    r.pieces.push({kind: i%2? "plank":"bottle", x:ox, y:oy, iron:false, heavy:false,
                    vx:0, vy:0, rot:rnd(-.4,.4), spin:0, got:false});
   }
   for(let i=0;i<r.ydef.heavy;i++){
-    r.pieces.push({kind:"tire", x:rnd(420,1180), y:rnd(230,620), iron:true, heavy:true,
+    const [tx,ty]=safeSpot(rnd(420,1180),rnd(230,620));
+    r.pieces.push({kind:"tire", x:tx, y:ty, iron:true, heavy:true,
                    vx:0, vy:0, rot:0, spin:0, got:false});
   }
 }
@@ -120,6 +129,7 @@ function txt(s,x,y,size,color,weight,align,font){
   ctx.fillStyle=color||C.navy;
   ctx.font=(weight||800)+" "+size+"px "+(font||FU);
   ctx.textAlign=align||"right"; ctx.textBaseline="alphabetic";
+  ctx.direction="rtl";
   ctx.fillText(s,x,y);
 }
 function shadowOn(){ ctx.shadowColor="rgba(23,35,58,.22)"; ctx.shadowBlur=10; ctx.shadowOffsetY=4; }
@@ -478,9 +488,9 @@ function drawOpen(){
     ctx.beginPath(); ctx.ellipse(cx,cy,rw,14,0,0,7); ctx.fill();
   }
   ctx.globalAlpha=1;
-  iconMagnet(640,190,150,C.red);
-  txt("عالم المغناطيس",640,360,86,C.paper,800,"center",FD);
-  txt("لعبة المغناطيس",640,412,30,C.brass,700,"center",FD);
+  iconMagnet(640,158,132,C.red);
+  txt("عالم المغناطيس",640,376,86,C.paper,800,"center",FD);
+  txt("لعبة المغناطيس",640,424,30,C.brass,700,"center",FD);
   iconPlay(640,534,66,C.red);
   hot(574,468,132,132,()=>{ S.screen="map"; });
   // age chip + brand chip
@@ -605,21 +615,21 @@ function drawGarage(){
     fillRR(84,y+22,210,106,18,C.ivory,C.navy,3);
     ctx.save(); ctx.globalAlpha = owned?1:0.4;
     ctx.translate(188,y+76); ctx.scale(0.95,0.95); drawRover(0,0,0,car.tint); ctx.restore();
-    txt(car.name,1180,y+50,32,C.navy,800,"right",FD);
+    txt(car.name,1180,y+52,32,C.navy,800,"right",FD);
     txt("المدى "+ar(Math.round(car.range))+" · القوة "+ar(Math.round(car.power*10)/10)+" · الحمل "+ar(car.cargo),
-        1180,y+88,20,C.steel4,600,"right",FU);
+        1180,y+90,20,C.steel4,600,"right",FU);
     if(cur){
-      fillRR(860,y+96,320,44,22,C.green,C.navy,3);
-      txt("بتستخدمها الآن",1020,y+126,21,C.white,800,"center",FU);
+      fillRR(320,y+92,300,46,23,C.green,C.navy,3);
+      txt("بتستخدمها الآن",470,y+123,21,C.white,800,"center",FU);
     } else if(owned){
-      fillRR(980,y+96,200,44,22,C.ivory2,C.navy,3);
-      txt("استخدم",1080,y+126,21,C.navy,800,"center",FU);
-      hot(980,y+96,200,44,()=>{ S.car=i; if(R){ refreshStats(); } });
+      fillRR(320,y+92,300,46,23,C.ivory2,C.navy,3);
+      txt("استخدم",470,y+123,21,C.navy,800,"center",FU);
+      hot(320,y+92,300,46,()=>{ S.car=i; if(R){ refreshStats(); } });
     } else {
-      fillRR(980,y+96,200,44,22,C.brass,C.navy,3);
-      iconCoin(1012,y+118,16);
-      txt(ar(car.price),1160,y+126,24,C.navy,800,"right",FU);
-      hot(980,y+96,200,44,()=>{ if(S.coins>=car.price){ S.coins-=car.price; S.owned[i]=true; S.car=i; if(R) refreshStats(); } });
+      fillRR(320,y+92,300,46,23,C.brass,C.navy,3);
+      iconCoin(420,y+115,17);
+      txt(ar(car.price),510,y+123,25,C.navy,800,"right",FU);
+      hot(320,y+92,300,46,()=>{ if(S.coins>=car.price){ S.coins-=car.price; S.owned[i]=true; S.car=i; if(R) refreshStats(); } });
     }
   });
 }
@@ -663,34 +673,34 @@ function drawYardDone(){
 function drawRoundOver(){
   drawYard();
   ctx.fillStyle="rgba(23,35,58,.45)"; ctx.fillRect(0,0,W,H);
-  fillRR(390,180,500,380,30,C.paper,C.navy,6);
-  fillRR(470,215,80,44,10,C.navy3,C.navy,2);
-  fillRR(486,229,44,18,4,C.red2);
-  fillRR(540,225,8,22,3,C.steel2);
-  txt("الجولة خلصت",640,352,48,C.navy,800,"center",FD);
-  txt("مفيش خسارة — جرّب تاني",640,404,24,C.steel4,700,"center",FU);
-  iconCoin(600,470,22); txt(ar(R? R.coins:0),650,482,30,C.navy,800,"right",FU);
-  fillRR(430,516,140,46,23,C.ivory2,C.navy,3); txt("الخريطة",500,547,22,C.navy,800,"center",FU);
-  hot(430,516,140,46,()=>{ S.screen="map"; R=null; });
-  fillRR(710,516,140,46,23,C.brass,C.navy,3); txt("اطلع",780,547,22,C.navy,800,"center",FU);
-  hot(710,516,140,46,()=>{ newRound(S.yard); S.screen="yard"; });
+  fillRR(390,168,500,412,30,C.paper,C.navy,6);
+  fillRR(600,196,80,44,10,C.navy3,C.navy,2);
+  fillRR(616,210,44,18,4,C.red2);
+  fillRR(670,206,8,22,3,C.steel2);
+  txt("الجولة خلصت",640,320,48,C.navy,800,"center",FD);
+  txt("مفيش خسارة — جرّب تاني",640,368,24,C.steel4,700,"center",FU);
+  iconMagnet(640,424,54,C.red);
+  fillRR(440,486,140,46,23,C.ivory2,C.navy,3); txt("الخريطة",510,517,22,C.navy,800,"center",FU);
+  hot(440,486,140,46,()=>{ S.screen="map"; R=null; });
+  fillRR(700,486,140,46,23,C.brass,C.navy,3); txt("اطلع",770,517,22,C.navy,800,"center",FU);
+  hot(700,486,140,46,()=>{ newRound(S.yard); S.screen="yard"; });
 }
 
 /* ---------------- pause */
 function drawPause(){
   drawYard();
   ctx.fillStyle="rgba(23,35,58,.55)"; ctx.fillRect(0,0,W,H);
-  fillRR(430,200,420,300,30,C.paper,C.navy,6);
-  txt("وقفة",640,300,52,C.navy,800,"center",FD);
-  const btns=[[516,352,()=>{ S.screen="yard"; },"retry","تاني"],
-              [640,352,()=>{ S.sound=!S.sound; },"sound","الصوت"],
-              [764,352,()=>{ S.screen="map"; R=null; },"map","الخريطة"]];
+  fillRR(430,190,420,320,30,C.paper,C.navy,6);
+  txt("وقفة",640,278,50,C.navy,800,"center",FD);
+  const btns=[[516,382,()=>{ S.screen="yard"; },"retry","تاني"],
+              [640,382,()=>{ S.sound=!S.sound; },"sound","الصوت"],
+              [764,382,()=>{ S.screen="map"; R=null; },"map","الخريطة"]];
   for(const [x,y,fn,kind,label] of btns){
     circ(x,y,46,C.brass,C.navy,4);
     if(kind==="retry") iconRetry(x,y,34);
     if(kind==="sound") iconSound(x,y,34);
     if(kind==="map") iconMap(x,y,30);
-    txt(label,x,y+76,20,C.steel4,700,"center",FU);
+    txt(label,x,y+74,20,C.steel4,700,"center",FU);
     hot(x-46,y-46,92,92,fn);
   }
 }
