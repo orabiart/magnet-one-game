@@ -437,14 +437,14 @@ function finishYard1(){
    الورشة الثانية — قبل أن ألمس
    ============================================================ */
 function drawBin(x,w,label){
-  bgG.appendChild(Rc({x,y:210,width:w,height:352,rx:22,fill:C.white,stroke:C.ink,'stroke-width':4}));
-  bgG.appendChild(Rc({x:x+16,y:226,width:w-32,height:320,rx:14,fill:C.ivory2,'fill-opacity':0.6}));
-  const t=Tx({x:x+w/2+22,y:276,'text-anchor':'middle','font-size':34,'font-weight':700,fill:C.ink,'font-family':'inherit'});
+  bgG.appendChild(Rc({x,y:190,width:w,height:372,rx:22,fill:C.white,stroke:C.ink,'stroke-width':4}));
+  bgG.appendChild(Rc({x:x+16,y:206,width:w-32,height:340,rx:14,fill:C.ivory2,'fill-opacity':0.6}));
+  const t=Tx({x:x+w/2,y:300,'text-anchor':'middle','font-size':34,'font-weight':700,fill:C.ink,'font-family':'inherit'});
   t.textContent=label; bgG.appendChild(t);
-  const ic=magnetMark(0.42); ic.setAttribute('transform','translate('+(x+58)+',262)');
+  const ic=magnetMark(); ic.setAttribute('transform','translate('+(x+w/2)+',238) scale(.34)');
   ic.setAttribute('opacity','0.5'); bgG.appendChild(ic);
   if(label==='لا يلتصق'){
-    bgG.appendChild(Pa({d:'M '+(x+58-24)+' 238 L '+(x+58+24)+' 286',stroke:C.red,'stroke-width':5,'stroke-linecap':'round'}));
+    bgG.appendChild(Pa({d:'M '+(x+w/2-18)+' 226 L '+(x+w/2+18)+' 254',stroke:C.red,'stroke-width':5,'stroke-linecap':'round'}));
   }
 }
 function yard2(){
@@ -465,7 +465,7 @@ function shuffle(a){ for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.rando
 function spawnCurrent(){
   if(S.placed.length>=S.queue.length){showRunButton();return}
   const kind=S.queue[S.placed.length];
-  S.cur=addItem(kind,640,470,{scale:1.35});
+  S.cur=addItem(kind,640,470,{scale:1.15});
   S.cur.g.style.cursor='grab';
   say(ITEMS[kind].name);
 }
@@ -475,10 +475,10 @@ function placePiece(x,y){
   const bin=binOf(x); if(!bin)return;
   const b={yes:{x:820,w:380},no:{x:80,w:380}}[bin];
   const n=S.placed.filter(p=>p.bin===bin).length;
-  const px=b.x+88+(n%3)*100, py=372+Math.floor(n/3)*104;
+  const px=b.x+110+(n%2)*160, py=372+Math.floor(n/2)*72;
   S.placed.push({kind:S.cur.kind,bin,qi:S.placed.length,x:px,y:py,it:S.cur});
   const it=S.cur; S.cur=null;
-  it.state='idle'; it.x=px; it.y=py; it.scale=0.88; moveItem(it);
+  it.state='idle'; it.x=px; it.y=py; it.scale=0.72; moveItem(it);
   it.g.style.cursor='default';
   sfx.click();
   const dots=[]; for(let i=0;i<S.queue.length;i++)dots.push(i<S.placed.length?'on':'');
@@ -661,7 +661,7 @@ function scanField(now){
 function tickItems(now){
   const n=S.attached.length;
   S.attached.forEach((it,i)=>{
-    const tx=S.magnet.x+(i-(n-1)/2)*56, ty=S.magnet.y+78;
+    const tx=S.magnet.x+(i-(n-1)/2)*74, ty=S.magnet.y+78;
     it.x=lerp(it.x,tx,0.4); it.y=lerp(it.y,ty,0.4);
     it.rot=lerp(it.rot,(i-(n-1)/2)*6,0.3);
     it.g.style.opacity=1; moveItem(it);
@@ -728,7 +728,7 @@ scene.addEventListener('pointerdown',e=>{
 scene.addEventListener('pointermove',e=>{
   const p=pt(e);
   if(S.dragMagnet&&S.mode==='drag'){ S.magnet.tx=clamp(p.x,70,1210); S.magnet.ty=clamp(p.y,100,600); S.lastMove=performance.now(); }
-  if(S.dragItem){ S.dragItem.x=p.x+(S.off?S.off.x:0); S.dragItem.y=p.y+(S.off?S.off.y:0); S.dragItem.scale=1.35; moveItem(S.dragItem); }
+  if(S.dragItem){ S.dragItem.x=p.x+(S.off?S.off.x:0); S.dragItem.y=p.y+(S.off?S.off.y:0); S.dragItem.scale=1.15; moveItem(S.dragItem); }
 });
 scene.addEventListener('pointerup',e=>{
   S.dragMagnet=false;
@@ -736,7 +736,7 @@ scene.addEventListener('pointerup',e=>{
     const it=S.dragItem; S.dragItem=null;
     const bin=binOf(it.x);
     if(bin){ placePiece(it.x,it.y); }
-    else { it.x=640; it.y=470; it.scale=1.35; moveItem(it); sfx.no(); }
+    else { it.x=640; it.y=470; it.scale=1.15; moveItem(it); sfx.no(); }
   }
 });
 window.addEventListener('resize',fit);
