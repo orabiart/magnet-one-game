@@ -1,4 +1,3 @@
-<!-- magnet-one-game build 2026-12-19T18:15 EET -->
 <!doctype html>
 <html dir="rtl" lang="ar">
 <head>
@@ -57,12 +56,19 @@ const S = {
   coins:0,
   car:0,
   owned:[true,false,false],
-  up:{range:0, power:0, cargo:0},      // 0..3
+  up:[{range:0,power:0,cargo:0},{range:0,power:0,cargo:0},{range:0,power:0,cargo:0}],
   relics:[false,false,false,false,false,false],
   yard:0,
   best:0,
-  sound:true
+  sound:true,
+  nitro:3,
+  helper:false,
+  endless:false,
+  sector:0
 };
+function U(){ return S.up[S.car]; }
+function carMaxed(i){ const u=S.up[i]; return u.range>=3 && u.power>=3 && u.cargo>=3; }
+function carLocked(i){ return i>0 && !carMaxed(i-1); }
 const UP = [
   {key:"range", name:"مدى الجذب",  icon:"range", prices:[40,70,110], pips:3},
   {key:"power", name:"قوة السحب",  icon:"power", prices:[60,90,130], pips:3},
@@ -71,20 +77,30 @@ const UP = [
 
 /* ---------------------------------------------------------- run state */
 let R = null;   // active round
-function newRound(yardIndex){
-  const y = YARDS[yardIndex];
-  const car = CARS[S.car];
-  const range = car.range * y.k * (1 + S.up.range*0.10);
-  const cap = car.cargo + S.up.cargo*3;
-  const speed = car.power * (1 + S.up.power*0.18);
+function newRound(yardIndex, endlessSector){
+  const endless = endlessSector!==undefined;
+  const y = endless ? endlessYard(endlessSector) : YARDS[yardIndex];
+  const car = CARS[S.car], u = U();
+  const range = car.range * y.k * (1 + u.range*0.10);
+  const cap = car.cargo + u.cargo*3;
+  const speed = car.power * (1 + u.power*0.18);
   R = {
-    yard: yardIndex, ydef: y, range, cap, speed,
+    yard: endless? -1 : yardIndex, ydef: y, endless, sector: endless? endlessSector : 0,
+    range, baseRange: range, cap, speed,
     x: 640, y: 400, vx:0, vy:0, target:null, drag:false,
-    cargo: 0, quota: 0, coins: 0, time: 90,
+    cargo: 0, quota: 0, coins: 0, time: endless? Infinity : 120,
     dump: 0, toast:null, pieces: [], flashes: [],
-    pad: {x:210, y:392, r:86}
+    pad: {x:210, y:392, r:86},
+    nitroT:0, ev:null, evT:0, evNext:30, ch:null, chNext:25,
+    relics:[], relicNext:18, giant:null, giantNext:35,
+    helper: S.helper ? {x:320, y:520, cargo:0, target:null, back:false, carry:null} : null,
+    got:0
   };
   spawnPieces(R);
+  if(!endless && yardIndex>0) R.giantNext = 8;
+}
+function endlessYard(n){
+  return {name:"ساحة "+ar(n), quota: 12*Math.pow(1.35,n-1), iron:9+Math.min(6,n), other:5, heavy:2+Math.min(4,n), k:0.95, ground:"#D8CBAE", ground2:"#C4B190", relic:-1};
 }
 function rnd(a,b){ return a + Math.random()*(b-a); }
 function safeSpot(x,y){
@@ -296,6 +312,16 @@ function iconCoin(x,y,r){
   ctx.fillStyle=C.brass2; ctx.font="800 "+(r*1.1)+"px "+FD; ctx.textAlign="center";
   ctx.fillText("$",x,y+r*0.38);
 }
+function iconBolt(x,y,s,color){
+  ctx.save(); ctx.translate(x,y);
+  ctx.beginPath();
+  ctx.moveTo(-s*0.10,-s*0.55); ctx.lineTo(s*0.34,-s*0.55); ctx.lineTo(s*0.06,s*0.02);
+  ctx.lineTo(s*0.36,s*0.02); ctx.lineTo(-s*0.16,s*0.58); ctx.lineTo(s*0.02,s*0.06);
+  ctx.lineTo(-s*0.30,s*0.06); ctx.closePath();
+  ctx.fillStyle=color||C.brass; ctx.fill();
+  ctx.strokeStyle=C.navy; ctx.lineWidth=2.5; ctx.stroke();
+  ctx.restore();
+}
 function iconSound(x,y,s){
   ctx.save(); ctx.translate(x,y);
   ctx.beginPath(); ctx.moveTo(-s*0.4,-s*0.16); ctx.lineTo(-s*0.14,-s*0.16);
@@ -385,8 +411,10 @@ function drawHUD(r, showFull){
     fillRR(x,32,11,26,4,on?C.red:C.navy3,on?C.navy:C.brass,1.6);
   }
   if(showFull && r.cargo>=r.cap){
-    fillRR(206,80,108,38,19,C.red,C.navy,3);
-    iconCrate(222,86,22);
+    const pl=0.5+0.5*Math.abs(Math.sin(performance.now()/280));
+    ctx.globalAlpha=0.35+0.65*pl;
+    fillRR(198,10,226,70,35,null,C.red,6);
+    ctx.globalAlpha=1;
   }
   // yard plate
   fillRR(432,22,210,46,23,C.navy3,C.brass,3);
@@ -439,6 +467,7 @@ function drawYard(){
   const r=R;
   drawGround(r.ydef);
   drawPad(r);
+  drawProps(r);
   // field ring
   ctx.beginPath(); ctx.arc(r.x,r.y,r.range,0,7);
   ctx.strokeStyle="rgba(226,58,43,.45)"; ctx.lineWidth=3; ctx.setLineDash([10,9]); ctx.stroke();
@@ -457,6 +486,7 @@ function drawYard(){
     ctx.globalAlpha=1;
   }
   drawHUD(r,true);
+  drawSystems(r);
   // icon hint: magnet ← arrow ← gear
   if(!r.hinted || r.hintT>0){
     const w=380,h=70,x=450,y=612;
@@ -507,29 +537,33 @@ function drawMap(){
   ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
   txt("الساحات",1240,74,46,C.paper,800,"right",FD);
   txt("اختر ساحة",1240,110,22,C.brass,600,"right",FU);
-  YARDS.forEach((y,i)=>{
-    const yy=150+i*164, done=S.relics[y.relic];
-    fillRR(50,yy,396,148,24,C.paper,C.navy,4);
-    fillRR(66,yy+22,76,76,18,done?C.green:(i===S.yard?C.red:C.steel3),C.navy,3);
-    txt(ar(i+1),104,yy+78,44,C.white,800,"center",FD);
-    txt(y.name,428,yy+46,30,C.navy,800,"right",FD);
-    txt(i===0?"المغناطيس يجذب الحديد فقط":(i===1?"الثقيل يحتاج قربًا أكثر":"كلما بعدت ضعفت القوة"),
-        428,yy+80,17,C.steel4,600,"right",FU);
-    // progress bar
-    fillRR(150,yy+112,278,16,8,C.ivory2,C.navy,2);
-    const prog = done?1:(i<S.yard?0.6:0);
-    if(prog>0) fillRR(154,yy+116,Math.max(8,270*prog),8,4,done?C.green:C.brass);
-    // status badge
-    if(done){ fillRR(66,yy+108,76,34,17,C.green,C.navy,2); iconStar(104,yy+125,15,true); }
-    else if(i===S.yard){ fillRR(66,yy+108,76,34,17,C.brass,C.navy,2); txt("الآن",104,yy+132,19,C.navy,800,"center",FD); }
-    else {
-      ctx.save(); rr(66,yy+22,76,76,18); ctx.clip();
-      ctx.fillStyle="rgba(23,35,58,.55)"; ctx.fillRect(66,yy+22,76,76); ctx.restore();
-      iconLock(104-19,yy+60-19,38);
+  const cards = YARDS.map((y,i)=>({name:y.name, sub:i===0?"المغناطيس يجذب الحديد فقط":(i===1?"الثقيل يحتاج قربًا أكثر":"كلما بعدت ضعفت القوة"), i, endless:false}));
+  cards.push({name:"ما فيش نهاية", sub:"كل شوية ساحة أكبر", i:3, endless:true});
+  cards.forEach((c,i)=>{
+    const yy=132+i*126, done=!c.endless && S.relics[c.i*2] && S.relics[c.i*2+1];
+    const open = c.endless ? S.endless : c.i<=S.yard;
+    fillRR(50,yy,396,116,22,C.paper,C.navy,4);
+    fillRR(66,yy+20,72,72,16, done? C.green : (open? (c.endless? C.water : C.red) : C.steel3), C.navy,3);
+    if(c.endless) txt("∞",102,yy+70,40,C.white,800,"center",FD);
+    else txt(ar(c.i+1),102,yy+70,40,C.white,800,"center",FD);
+    txt(c.name,428,yy+44,28,C.navy,800,"right",FD);
+    txt(c.sub,428,yy+76,16,C.steel4,600,"right",FU);
+    fillRR(150,yy+88,278,16,8,C.ivory2,C.navy,2);
+    if(c.endless){
+      if(open) txt("ساحة "+ar(Math.max(1,S.sector)),300,yy+102,15,C.steel4,700,"center",FU);
+    } else {
+      const prog = done?1:(c.i<S.yard?0.6:0);
+      if(prog>0) fillRR(154,yy+92,Math.max(8,270*prog),8,4,done?C.green:C.brass);
     }
-    hot(50,yy,396,148,()=>{ if(i<=S.yard){ S.yard=i; newRound(i); S.screen="yard"; } });
+    if(done) fillRR(66,yy+96,72,14,7,C.green,C.navy,2);
+    else if(!open){ ctx.save(); rr(66,yy+20,72,72,16); ctx.clip();
+      ctx.fillStyle="rgba(23,35,58,.55)"; ctx.fillRect(66,yy+20,72,72); ctx.restore();
+      iconLock(102-19,yy+56-19,38); }
+    hot(50,yy,396,116,()=>{
+      if(c.endless){ if(S.endless){ S.sector=Math.max(1,S.sector); newRound(0,S.sector); S.screen="yard"; } }
+      else if(c.i<=S.yard){ S.yard=c.i; newRound(c.i); S.screen="yard"; }
+    });
   });
-  // collection panel
   fillRR(500,150,730,470,26,C.paper,C.navy,5);
   txt("المجموعة",1206,206,32,C.navy,800,"right",FD);
   for(let i=0;i<6;i++){
@@ -537,10 +571,9 @@ function drawMap(){
     const x=610+(2-col)*180, y=240+row*180;
     const got=S.relics[i];
     fillRR(x,y,150,150,22,got?C.ivory:C.ivory2,C.navy,3);
-    iconRelic(x+75,y+75,64,got,i);
+    iconRelic(x+75,y+75,64,got,i%6);
     if(got){ fillRR(x+108,y+8,34,34,17,C.green,C.navy,2); iconStar(x+125,y+25,11,true); }
   }
-  // back
   fillRR(60,656,120,48,24,C.navy3,C.brass,3);
   txt("رجوع",120,688,22,C.paper,800,"center",FU);
   hot(60,656,120,48,()=>{ S.screen="open"; });
@@ -551,44 +584,52 @@ function drawUpgrade(){
   if(R) drawYard(); else { ctx.fillStyle=C.sand; ctx.fillRect(0,0,W,H); }
   ctx.fillStyle="rgba(23,35,58,.42)"; ctx.fillRect(0,0,W,H);
   fillRR(330,96,620,528,28,C.paper,C.navy,6);
-  txt("ترقية المغناطيس",922,152,36,C.navy,800,"right",FD);
+  txt("ترقية "+CARS[S.car].name,922,152,34,C.navy,800,"right",FD);
   fillRR(752,174,170,46,23,C.brass,C.navy,3); txt("المغناطيس",837,206,22,C.navy,800,"center",FU);
   fillRR(566,174,170,46,23,C.ivory2,C.navy,3); txt("العربة",651,206,22,C.steel4,800,"center",FU);
-  UP.forEach((u,i)=>{
-    const y=246+i*116, lvl=S.up[u.key], maxed=lvl>=3, price=u.prices[Math.min(lvl,2)];
-    fillRR(356,y,568,100,20,C.ivory,C.navy,4);
-    // icon box
-    fillRR(838,y+12,76,76,16,C.paper,C.navy,4);
-    if(u.icon==="range"){ iconMagnet(876,y+56,44,C.red); }
-    if(u.icon==="power"){ iconArrow(876,y+50,40,-Math.PI/2,C.red); }
-    if(u.icon==="cargo"){ iconCrate(860,y+40,30); }
-    txt(u.name,824,y+40,28,C.navy,800,"right",FD);
-    for(let d=0;d<5;d++){
-      const on=d<lvl+2;
-      fillRR(798-d*26,y+58,18,18,6,on?C.red:C.steel3,on?C.navy:C.navy,2);
+  const u=U(), mult=[1,3,7][S.car];
+  UP.forEach((uu,i)=>{
+    const y=246+i*100, lvl=u[uu.key], maxed=lvl>=3, price=uu.prices[Math.min(lvl,2)]*mult;
+    fillRR(356,y,568,88,20,C.ivory,C.navy,4);
+    fillRR(838,y+8,76,72,16,C.paper,C.navy,4);
+    if(uu.icon==="range"){ iconMagnet(876,y+44,42,C.red); }
+    if(uu.icon==="power"){ iconArrow(876,y+38,38,-Math.PI/2,C.red); }
+    if(uu.icon==="cargo"){ iconCrate(858,y+28,30); }
+    txt(uu.name,824,y+34,26,C.navy,800,"right",FD);
+    for(let d=0;d<3;d++){
+      const on=d<lvl;
+      fillRR(792-d*28,y+48,20,20,6,on?C.red:C.steel3,C.navy,2);
     }
-    fillRR(366,y+30,130,50,25,maxed?C.steel2:C.brass,C.navy,3);
-    if(!maxed){
-      iconCoin(396,y+55,17);
-      txt(ar(price),484,y+66,28,C.navy,800,"right",FU);
-    } else {
-      iconStar(430,y+55,18,true);
-    }
-    if(!maxed) hot(366,y+30,130,50,()=>{
-      if(S.coins>=price){ S.coins-=price; S.up[u.key]++; if(R){ refreshStats(); } }
+    fillRR(366,y+22,130,46,23,maxed?C.steel2:C.brass,C.navy,3);
+    if(!maxed){ iconCoin(396,y+45,16); txt(ar(price),484,y+55,26,C.navy,800,"right",FU); }
+    else { iconStar(430,y+45,18,true); }
+    if(!maxed) hot(366,y+22,130,46,()=>{
+      if(S.coins>=price){ S.coins-=price; u[uu.key]++; if(R){ refreshStats(); } }
     });
   });
-  // close
-  fillRR(344,108,56,56,28,C.navy3,C.navy,3); 
+  const total = u.range+u.power+u.cargo;
+  fillRR(356,548,568,56,18,C.ivory2,C.navy,3);
+  const nx = S.car<2 ? CARS[S.car+1] : null;
+  if(nx){
+    txt("العربة اللي بعدها",896,584,22,C.navy,800,"right",FU);
+    for(let i=0;i<9;i++) fillRR(700-i*24,566,16,16,5, i<total? C.green : C.steel3, C.navy,2);
+    if(total>=9) iconStar(660,576,18,true);
+  } else {
+    txt("آخر عربة",896,584,22,C.navy,800,"right",FU);
+    iconStar(830,576,20,true);
+  }
+  fillRR(344,108,56,56,28,C.navy3,C.navy,3);
   ctx.beginPath(); ctx.moveTo(362,126); ctx.lineTo(382,146); ctx.moveTo(382,126); ctx.lineTo(362,146);
   ctx.strokeStyle=C.white; ctx.lineWidth=5; ctx.stroke();
   hot(344,108,56,56,()=>{ S.screen = R? "yard" : "map"; });
 }
 function refreshStats(){
-  const y=R.ydef, car=CARS[S.car];
-  R.range = car.range * y.k * (1 + S.up.range*0.10);
-  R.cap = car.cargo + S.up.cargo*3;
-  R.speed = car.power * (1 + S.up.power*0.18);
+  const y=R.ydef, car=CARS[S.car], u=U();
+  R.range = car.range * y.k * (1 + u.range*0.10);
+  R.baseRange = R.range;
+  if(R.ev && R.ev.k==="storm") R.range = R.baseRange*1.6;
+  R.cap = car.cargo + u.cargo*3;
+  R.speed = car.power * (1 + u.power*0.18);
 }
 
 /* ---------------- garage */
@@ -600,38 +641,63 @@ function drawGarage(){
   txt("الجراج",1196,64,40,C.paper,800,"right",FD);
   fillRR(44,18,64,64,32,C.navy3,C.brass,3); iconArrow(76,50,30,Math.PI,C.white);
   hot(44,18,64,64,()=>{ S.screen = R? "yard":"map"; });
-  // steps strip
-  fillRR(150,116,1010,58,29,C.ivory,C.navy,3);
+  fillRR(150,108,1010,50,25,C.ivory,C.navy,3);
   const steps=["رقّي عربتك","افتح اللي بعدها","اختار وامشي"];
   steps.forEach((st,i)=>{
     const x=1100-i*330;
-    fillRR(x,128,34,34,17,C.red,C.navy,3);
-    txt(ar(i+1),x+17,153,20,C.white,800,"center",FD);
-    txt(st,x-14,155,23,C.navy,700,"right",FU);
+    fillRR(x,116,34,34,17,C.red,C.navy,3);
+    txt(ar(i+1),x+17,141,20,C.white,800,"center",FD);
+    txt(st,x-14,143,23,C.navy,700,"right",FU);
   });
   CARS.forEach((car,i)=>{
-    const y=200+i*166, owned=S.owned[i], cur=S.car===i;
-    fillRR(60,y,1160,150,24,C.paper,C.navy,5);
-    fillRR(84,y+22,210,106,18,C.ivory,C.navy,3);
-    ctx.save(); ctx.globalAlpha = owned?1:0.4;
-    ctx.translate(188,y+76); ctx.scale(0.95,0.95); drawRover(0,0,0,car.tint); ctx.restore();
-    txt(car.name,1180,y+52,32,C.navy,800,"right",FD);
+    const y=176+i*128, owned=S.owned[i], cur=S.car===i, locked=carLocked(i);
+    fillRR(60,y,1160,116,22,C.paper,C.navy,5);
+    fillRR(84,y+18,180,80,16,C.ivory,C.navy,3);
+    ctx.save(); ctx.globalAlpha = owned?1:(locked?0.45:0.8);
+    ctx.translate(174,y+60); ctx.scale(0.72,0.72); drawRover(0,0,0,car.tint); ctx.restore();
+    txt(car.name,1180,y+44,28,C.navy,800,"right",FD);
     txt("المدى "+ar(Math.round(car.range))+" · القوة "+ar(Math.round(car.power*10)/10)+" · الحمل "+ar(car.cargo),
-        1180,y+90,20,C.steel4,600,"right",FU);
+        1180,y+78,18,C.steel4,600,"right",FU);
+    const bx=320, by=y+34, bw=300, bh=48;
     if(cur){
-      fillRR(320,y+92,300,46,23,C.green,C.navy,3);
-      txt("بتستخدمها الآن",470,y+123,21,C.white,800,"center",FU);
+      fillRR(bx,by,bw,bh,24,C.green,C.navy,3);
+      txt("بتستخدمها الآن",bx+bw/2,by+32,21,C.white,800,"center",FU);
     } else if(owned){
-      fillRR(320,y+92,300,46,23,C.ivory2,C.navy,3);
-      txt("استخدم",470,y+123,21,C.navy,800,"center",FU);
-      hot(320,y+92,300,46,()=>{ S.car=i; if(R){ refreshStats(); } });
+      fillRR(bx,by,bw,bh,24,C.ivory2,C.navy,3);
+      txt("استخدم",bx+bw/2,by+32,21,C.navy,800,"center",FU);
+      hot(bx,by,bw,bh,()=>{ S.car=i; if(R){ refreshStats(); } });
+    } else if(locked){
+      fillRR(bx,by,bw,bh,24,C.steel2,C.navy,3);
+      iconLock(bx+24,by+10,26);
+      const prev=S.up[i-1], tot=prev.range+prev.power+prev.cargo;
+      for(let d=0;d<9;d++) fillRR(bx+66+d*22,by+16,15,15,5, d<tot? C.paper : C.steel4, C.navy,1.5);
     } else {
-      fillRR(320,y+92,300,46,23,C.brass,C.navy,3);
-      iconCoin(420,y+115,17);
-      txt(ar(car.price),510,y+123,25,C.navy,800,"right",FU);
-      hot(320,y+92,300,46,()=>{ if(S.coins>=car.price){ S.coins-=car.price; S.owned[i]=true; S.car=i; if(R) refreshStats(); } });
+      fillRR(bx,by,bw,bh,24,C.brass,C.navy,3);
+      iconCoin(bx+96,by+24,17);
+      txt(ar(car.price),bx+200,by+32,25,C.navy,800,"right",FU);
+      hot(bx,by,bw,bh,()=>{ if(S.coins>=car.price){ S.coins-=car.price; S.owned[i]=true; S.car=i; if(R) refreshStats(); } });
     }
   });
+  const hy=176+3*128;
+  fillRR(60,hy,1160,116,22,C.paper,C.navy,5);
+  fillRR(84,hy+18,180,80,16,C.ivory,C.navy,3);
+  ctx.save(); ctx.translate(174,hy+58);
+  fillRR(-52,-26,104,50,12,C.green,C.navy,4);
+  fillRR(-38,-44,44,22,6,C.paper,C.navy,3);
+  circ(-28,26,15,C.navy2,C.navy,3); circ(28,26,15,C.navy2,C.navy,3);
+  ctx.restore();
+  txt("المساعد",1180,hy+44,28,C.navy,800,"right",FD);
+  txt("بيمشي لوحده، بيلم القطع، وبيوصلها للساحة",1180,hy+78,18,C.steel4,600,"right",FU);
+  const hx=320, hyy=hy+34;
+  if(S.helper){
+    fillRR(hx,hyy,300,48,24,C.green,C.navy,3);
+    txt("شغال",hx+150,hyy+32,21,C.white,800,"center",FU);
+  } else {
+    fillRR(hx,hyy,300,48,24,C.brass,C.navy,3);
+    iconCoin(hx+96,hyy+24,17);
+    txt(ar(200),hx+200,hyy+32,25,C.navy,800,"right",FU);
+    hot(hx,hyy,300,48,()=>{ if(S.coins>=200){ S.coins-=200; S.helper=true; if(R) R.helper={x:R.pad.x+90,y:R.pad.y,cargo:0,target:null,back:false}; } });
+  }
 }
 
 /* ---------------- collection */
@@ -660,11 +726,10 @@ function drawYardDone(){
   iconMedal(640,250,72);
   txt("خلصت الساحة!",640,368,54,C.navy,800,"center",FD);
   for(let i=0;i<3;i++) iconStar(560+i*80,420,36,true);
-  txt("المغناطيس بقى أقوى",640,492,26,C.steel4,700,"center",FU);
-  iconPlay(640,548,44,C.green);
+  iconPlay(640,536,44,C.green);
   fillRR(420,528,140,44,22,C.ivory2,C.navy,3); txt("الخريطة",490,558,22,C.navy,800,"center",FU);
   hot(420,528,140,44,()=>{ S.screen="map"; R=null; });
-  hot(600,504,80,88,()=>{ S.screen="upgrade"; });
+  hot(600,492,80,88,()=>{ if(R && R.endless){ const n=(R.sector||1)+1; S.sector=n; newRound(0,n); S.screen="yard"; } else S.screen="upgrade"; });
   fillRR(720,528,140,44,22,C.ivory2,C.navy,3); txt("تاني",790,558,22,C.navy,800,"center",FU);
   hot(720,528,140,44,()=>{ newRound(S.yard); S.screen="yard"; });
 }
@@ -692,9 +757,8 @@ function drawPause(){
   ctx.fillStyle="rgba(23,35,58,.55)"; ctx.fillRect(0,0,W,H);
   fillRR(430,190,420,320,30,C.paper,C.navy,6);
   txt("وقفة",640,278,50,C.navy,800,"center",FD);
-  const btns=[[516,382,()=>{ S.screen="yard"; },"retry","تاني"],
-              [640,382,()=>{ S.sound=!S.sound; },"sound","الصوت"],
-              [764,382,()=>{ S.screen="map"; R=null; },"map","الخريطة"]];
+  const btns=[[540,382,()=>{ S.screen="yard"; },"retry","تاني"],
+              [740,382,()=>{ S.screen="map"; R=null; },"map","الخريطة"]];
   for(const [x,y,fn,kind,label] of btns){
     circ(x,y,46,C.brass,C.navy,4);
     if(kind==="retry") iconRetry(x,y,34);
@@ -705,13 +769,279 @@ function drawPause(){
   }
 }
 
+/* ---------------------------------------------------------- extra systems */
+const EVENTS = {
+  golden:{dur:20, tint:"rgba(242,180,65,.20)"},
+  storm: {dur:20, tint:"rgba(78,143,176,.22)"},
+  shower:{dur:12, tint:"rgba(224,138,60,.18)"}
+};
+function evOn(r,k){ return r.ev && r.ev.k===k; }
+function saleValue(r,n){ return n * (evOn(r,"golden")?2:1); }
+
+function startEvent(r,k){
+  r.ev = {k:k, dur:EVENTS[k].dur, tint:EVENTS[k].tint};
+  r.evT = EVENTS[k].dur;
+  if(k==="storm"){ r.range = r.baseRange*1.6; }
+  if(k==="shower"){ r.showerT = 0; }
+}
+function endEvent(r){
+  if(r.ev && r.ev.k==="storm") r.range = r.baseRange;
+  r.ev = null; r.evNext = rnd(45,70);
+}
+
+function newChallenge(r){
+  const pool = {};
+  for(const p of r.pieces) if(!p.got && p.iron) pool[p.kind]=(pool[p.kind]||0)+1;
+  const cand = Object.keys(pool).filter(k=>pool[k]>=4);
+  const opts = [];
+  if(cand.length) opts.push({kind:"collect", target:3, piece:cand[Math.floor(Math.random()*cand.length)], got:0, t:30});
+  opts.push({kind:"load", target:1, got:0, t:40});
+  r.ch = opts[Math.floor(Math.random()*opts.length)];
+  r.ch.max = r.ch.t;
+}
+function challengeTick(r,dt){
+  if(!r.ch){ r.chNext -= dt; if(r.chNext<=0) newChallenge(r); return; }
+  r.ch.t -= dt;
+  if(r.ch.t<=0){ r.ch=null; r.chNext=rnd(35,50); }
+}
+function challengeCollect(r,kind){
+  if(!r.ch || r.ch.kind!=="collect" || r.ch.piece!==kind) return;
+  r.ch.got++;
+  if(r.ch.got>=r.ch.target) completeChallenge(r);
+}
+function challengeLoad(r){ if(r.ch && r.ch.kind==="load") completeChallenge(r); }
+function completeChallenge(r){
+  r.ch=null; r.chNext=rnd(35,50);
+  S.coins += 30; r.coins += 30; S.nitro++;
+  r.rewardT = 1.6;
+}
+
+const RELIC_SPOTS = [{x:300,y:300},{x:1000,y:300},{x:1130,y:560},{x:640,y:520},{x:430,y:600}];
+function spawnRelic(r){
+  const used = r.relics.map(o=>o.sp);
+  const free = [];
+  for(let i=0;i<RELIC_SPOTS.length;i++) if(!used.includes(i)) free.push(i);
+  if(!free.length) return;
+  const i = free[Math.floor(Math.random()*free.length)];
+  r.relics.push({x:RELIC_SPOTS[i].x, y:RELIC_SPOTS[i].y, sp:i, got:false, bob:Math.random()*6});
+}
+function tickRelic(r,dt){
+  for(const o of r.relics) o.bob += dt*2.4;
+  r.relicNext -= dt;
+  if(r.relicNext<=0 && r.relics.filter(o=>!o.got).length<2){ spawnRelic(r); r.relicNext = 45; }
+  for(const o of r.relics){
+    if(o.got) continue;
+    if(Math.hypot(o.x-r.x,o.y-r.y) < 50){
+      o.got = true; S.nitro++; S.coins += 40; r.coins += 40; r.relicFlash = 1.4;
+      if(!r.endless){
+        const idx = r.yard*2 + r.relics.filter(q=>q.got).length - 1;
+        if(idx>=0 && idx<6) S.relics[idx]=true;
+      }
+    }
+  }
+}
+
+function tickGiant(r,dt){
+  if(!r.giant){
+    r.giantNext -= dt;
+    if(r.giantNext<=0){
+      const hp = r.endless ? 3.2 : [2.4,3.6,5.0][Math.max(0,r.yard)];
+      const spots=[{x:900,y:470},{x:520,y:300},{x:1080,y:330}];
+      const sp=spots[Math.floor(Math.random()*spots.length)];
+      r.giant = {x:sp.x, y:sp.y, hp:hp, max:hp, gauge:0, dead:false, wob:0};
+    }
+    return;
+  }
+  const g=r.giant;
+  g.wob = Math.max(0, g.wob - dt*3);
+  if(g.dead) return;
+  const d = Math.hypot(g.x-r.x, g.y-r.y);
+  if(d < r.range*0.9){
+    g.hp -= dt*(1 + U().power*0.4);
+    g.wob = Math.min(1, g.wob + dt*2);
+    g.x += (r.x-g.x)*0.15*dt; g.y += (r.y-g.y)*0.15*dt;
+    if(g.hp<=0) breakGiant(r,g);
+  } else {
+    g.hp = Math.min(g.max, g.hp + dt*0.06);
+  }
+  g.gauge = 1 - Math.max(0,g.hp)/g.max;
+}
+function breakGiant(r,g){
+  g.dead = true;
+  const cash = r.endless? 120 : ([60,100,150][Math.max(0,r.yard)]||100);
+  S.coins += cash; r.coins += cash;
+  for(let i=0;i<10;i++){
+    const a = Math.random()*6.28, rr2 = 40+Math.random()*60;
+    r.pieces.push({kind:["can","bolt","gear","nut","pipe"][i%5], x:g.x+Math.cos(a)*rr2, y:g.y+Math.sin(a)*rr2,
+                   iron:true, heavy:false, vx:0, vy:0, rot:Math.random()*3, spin:0, got:false});
+  }
+  r.giantBurst = 1.4; S.nitro += 1;
+}
+
+function tickHelper(r,dt){
+  const h=r.helper; if(!h) return;
+  if(!h.back){
+    if(!h.target || h.target.got){
+      let best=null, bd=1e9;
+      for(const p of r.pieces){ if(p.got||!p.iron) continue; const d=Math.hypot(p.x-h.x,p.y-h.y); if(d<bd){bd=d;best=p;} }
+      h.target = best;
+    }
+    if(!h.target){ h.back = true; return; }
+    const dx=h.target.x-h.x, dy=h.target.y-h.y, d=Math.hypot(dx,dy);
+    if(d>8){ h.x+=dx/d*Math.min(d,190*dt); h.y+=dy/d*Math.min(d,190*dt); }
+    else { h.target.got=true; h.target=null; h.cargo++; h.back=true; }
+  } else {
+    const dx=r.pad.x-h.x, dy=r.pad.y-h.y, d=Math.hypot(dx,dy);
+    if(d>r.pad.r*0.7){ h.x+=dx/d*Math.min(d,190*dt); h.y+=dy/d*Math.min(d,190*dt); }
+    else {
+      if(h.cargo>0){
+        const earn = saleValue(r, h.cargo*5);
+        S.coins += earn; r.coins += earn; r.quota += h.cargo; h.cargo=0;
+      }
+      h.back=false;
+    }
+  }
+}
+
+function systems(r,dt){
+  if(r.nitroT>0) r.nitroT -= dt;
+  if(r.ev){ r.evT -= dt; if(r.evT<=0) endEvent(r); }
+  else {
+    r.evNext -= dt;
+    if(r.evNext<=0){
+      const pool=["golden","storm","shower"];
+      startEvent(r, pool[Math.floor(Math.random()*pool.length)]);
+    }
+  }
+  if(r.ev && r.ev.k==="shower"){
+    r.showerT -= dt;
+    if(r.showerT<=0){
+      r.showerT = 2.0;
+      for(let i=0;i<5;i++){
+        const [sx,sy]=safeSpot(rnd(360,1180), rnd(230,620));
+        r.pieces.push({kind:["can","bolt","gear","nut","pipe"][i%5], x:sx, y:sy, iron:true, heavy:false,
+                       vx:0,vy:0,rot:Math.random()*3,spin:0,got:false});
+      }
+    }
+  }
+  challengeTick(r,dt); tickRelic(r,dt); tickGiant(r,dt); tickHelper(r,dt);
+  if(r.rewardT>0) r.rewardT -= dt;
+  if(r.relicFlash>0) r.relicFlash -= dt;
+  if(r.giantBurst>0) r.giantBurst -= dt;
+}
+function useNitro(r){ if(S.nitro<=0 || r.nitroT>0) return; S.nitro--; r.nitroT=4; }
+
+/* ---------- drawing the extra systems ---------- */
+function drawProps(r){
+  for(const o of r.relics){
+    if(o.got) continue;
+    const yy = o.y + Math.sin(o.bob)*5;
+    ctx.beginPath(); ctx.arc(o.x,yy,30,0,7);
+    ctx.fillStyle="rgba(242,180,65,.22)"; ctx.fill();
+    fillRR(o.x-20,yy-20,40,40,10,C.paper,C.brass,3);
+    iconStar(o.x,yy,17,true);
+    for(let i=0;i<3;i++){ const a=o.bob*0.6+i*2.1;
+      ctx.beginPath(); ctx.arc(o.x+Math.cos(a)*30, yy+Math.sin(a)*22, 3, 0, 7);
+      ctx.fillStyle=C.brass3; ctx.fill(); }
+  }
+  const g=r.giant;
+  if(g && !g.dead){
+    ctx.save(); ctx.translate(g.x,g.y);
+    ctx.beginPath(); ctx.ellipse(0,44,96,20,0,0,7); ctx.fillStyle="rgba(23,35,58,.20)"; ctx.fill();
+    ctx.rotate(Math.sin(g.wob*14)*0.03);
+    fillRR(-92,-34,184,68,14,"#5C6879",C.navy,4);
+    fillRR(-60,-58,92,34,10,"#6E7B8C",C.navy,4);
+    fillRR(28,-16,52,30,8,"#4B5665",C.navy,3);
+    circ(-46,34,20,"#2B3446",C.navy,3); circ(52,34,20,"#2B3446",C.navy,3);
+    ctx.fillStyle="#8B99A8";
+    for(let i=-3;i<=3;i++){ ctx.beginPath(); ctx.arc(i*24,-4,3,0,7); ctx.fill(); }
+    ctx.restore();
+    const pct = Math.max(0, Math.min(1, g.gauge));
+    if(pct<=0.01){
+      const pulse = 1+Math.sin(g.wob*4)*0.06;
+      ctx.save(); ctx.translate(g.x,g.y-96); ctx.scale(pulse,pulse);
+      fillRR(-34,-34,68,68,20,C.paper,C.red,4);
+      iconMagnet(0,0,44,C.red);
+      ctx.restore();
+    }
+    ctx.beginPath(); ctx.arc(g.x,g.y,86,0,7);
+    ctx.strokeStyle="rgba(23,35,58,.18)"; ctx.lineWidth=9; ctx.stroke();
+    if(pct>0){
+      ctx.beginPath(); ctx.arc(g.x,g.y,86,-Math.PI/2, -Math.PI/2 + pct*6.283);
+      ctx.strokeStyle=C.brass; ctx.lineWidth=9; ctx.lineCap="round"; ctx.stroke(); ctx.lineCap="butt";
+    }
+  }
+  const h=r.helper;
+  if(h){
+    ctx.save(); ctx.translate(h.x,h.y);
+    ctx.beginPath(); ctx.ellipse(0,20,34,10,0,0,7); ctx.fillStyle="rgba(23,35,58,.18)"; ctx.fill();
+    fillRR(-26,-18,52,30,8,C.green,C.navy,3);
+    fillRR(-20,-30,26,16,5,C.paper,C.navy,2);
+    circ(-14,14,9,C.navy2,C.navy,2); circ(14,14,9,C.navy2,C.navy,2);
+    if(h.cargo>0){ iconCrate(0,-40,22); }
+    ctx.restore();
+  }
+}
+
+function drawSystems(r){
+  if(r.ev){
+    ctx.fillStyle=r.ev.tint; ctx.fillRect(0,96,W,H-96);
+    const x=640, y=238;
+    fillRR(x-98,y-33,196,66,33,"rgba(251,246,234,.95)",C.navy,3);
+    if(r.ev.k==="golden"){ iconCoin(x-52,y,34); iconStar(x+6,y,22,true); iconStar(x+34,y,16,true); }
+    if(r.ev.k==="storm"){ iconMagnet(x-50,y,44,C.red); iconBolt(x+4,y,32,C.brass); }
+    if(r.ev.k==="shower"){ iconCrate(x-58,y-6,30); iconCrate(x-18,y-14,26); iconCrate(x+22,y-4,30); }
+    const pct = Math.max(0, r.evT/r.ev.dur);
+    ctx.beginPath(); ctx.arc(x+74,y,19,0,7); ctx.strokeStyle="rgba(23,35,58,.16)"; ctx.lineWidth=6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x+74,y,19,-Math.PI/2, -Math.PI/2+pct*6.283);
+    ctx.strokeStyle=C.brass; ctx.lineWidth=6; ctx.lineCap="round"; ctx.stroke(); ctx.lineCap="butt";
+  }
+  if(r.ch){
+    const x=24,y=206,w=210,h=76;
+    fillRR(x,y,w,h,20,"rgba(251,246,234,.95)",C.navy,3);
+    if(r.ch.kind==="collect"){
+      drawPiece({kind:r.ch.piece, x:x+38, y:y+38, rot:0, heavy:false, iron:true});
+      for(let i=0;i<r.ch.target;i++)
+        fillRR(x+70+i*30,y+28,22,22,7, i<r.ch.got? C.green : C.steel3, C.navy, 2);
+    } else {
+      iconCrate(x+22,y+22,32);
+      iconArrow(x+66,y+38,22,0,C.steel4);
+      ctx.save(); ctx.translate(x+118,y+40); ctx.scale(0.40,0.40); drawRover(0,0,0,C.brass); ctx.restore();
+      fillRR(x+168,y+18,20,20,6, r.cargo>=r.cap? C.green : C.steel3, C.navy,2);
+    }
+    const pct = Math.max(0, r.ch.t/r.ch.max);
+    fillRR(x+14,y+58,(w-28)*pct,10,5, pct<0.3? C.red : C.brass);
+  }
+  const bx=1156, by=612, br=54;
+  const boosting = r.nitroT>0;
+  circ(bx,by,br, boosting? C.brass : (S.nitro>0? C.navy3 : C.steel2), C.brass, 4);
+  iconBolt(bx,by-6,34, boosting? C.navy : C.brass3);
+  fillRR(bx-24,by+24,48,30,15, S.nitro>0? C.brass : C.steel2, C.navy, 2);
+  txt(ar(S.nitro), bx, by+48, 22, C.navy, 800, "center", FU);
+  hot(bx-br,by-br,br*2,br*2,()=>useNitro(r));
+  if(r.rewardT>0){
+    ctx.globalAlpha=Math.min(1,r.rewardT);
+    fillRR(520,330,240,70,35,C.paper,C.brass,3);
+    iconStar(566,365,22,true); iconCoin(626,365,22); txt(ar(30),688,376,26,C.navy,800,"right",FU);
+    ctx.globalAlpha=1;
+  }
+  if(r.relicFlash>0){
+    ctx.globalAlpha=Math.min(1,r.relicFlash);
+    fillRR(520,410,240,66,33,C.paper,C.brass,3);
+    iconStar(566,442,22,true); txt("+٤٠",676,454,24,C.navy,800,"right",FU);
+    ctx.globalAlpha=1;
+  }
+}
+
 /* ---------------------------------------------------------- loop */
 function step(dt){
   if(S.screen!=="yard" || !R) return;
   const r=R;
+  systems(r,dt);
   if(!r.drag && r.target){
     const dx=r.target.x-r.x, dy=r.target.y-r.y, d=Math.hypot(dx,dy);
-    if(d>6){ const sp=Math.min(d, 520*dt); r.x+=dx/d*sp; r.y+=dy/d*sp; r.vx=dx/d; r.vy=dy/d; }
+    const spd = 520*(r.nitroT>0? 1.75 : 1);
+    if(d>6){ const sp=Math.min(d, spd*dt); r.x+=dx/d*sp; r.y+=dy/d*sp; r.vx=dx/d; r.vy=dy/d; }
   }
   r.x=Math.max(60,Math.min(W-60,r.x)); r.y=Math.max(190,Math.min(H-70,r.y));
 
@@ -723,7 +1053,7 @@ function step(dt){
     if(d<reach && r.cargo<r.cap && p.iron){
       const pull = (p.heavy? 210 : 430) * r.speed * dt;
       p.x += dx/d*pull; p.y += dy/d*pull; p.rot += dt*2;
-      if(d<34){ p.got=true; r.cargo++; r.hintT=0; }
+      if(d<34){ p.got=true; r.cargo++; r.hintT=0; challengeCollect(r,p.kind); }
     } else if(!p.iron && d<40){
       p.x -= dx/d*90*dt; p.y -= dy/d*90*dt;
       if(!p.flash || p.flash<0){ p.flash=0.6; r.flashes.push({x:p.x,y:p.y,t:0.6}); }
@@ -738,13 +1068,17 @@ function step(dt){
   if(onPad && r.cargo>0){
     r.dump = Math.min(1, r.dump + dt*1.8);
     if(r.dump>=1){
-      const earned = r.cargo*5;
+      const earned = saleValue(r, r.cargo*5);
       S.coins += earned; r.coins += earned; r.quota += r.cargo; r.cargo=0; r.dump=0;
+      challengeLoad(r);
       if(r.quota>=r.ydef.quota && !r.won){
         r.won=true;
-        S.relics[r.y.relic]=true;
-        if(S.yard===r.yard && S.yard<2) S.yard=r.yard+1;
-        S.screen="yardDone";
+        if(r.endless){ S.sector++; S.screen="yardDone"; }
+        else {
+          if(S.yard===r.yard && S.yard<2) S.yard=r.yard+1;
+          if(S.yard===2 && r.yard===2) S.endless=true;
+          S.screen="yardDone";
+        }
       }
     }
   } else { r.dump = Math.max(0, r.dump - dt*2); }
@@ -814,6 +1148,14 @@ function fromHash(){
     if(h.includes("full")){ R.cargo=R.cap; }
     return;
   }
+  if(h==="endless"){ S.endless=true; S.sector=1; newRound(0,1); S.screen="yard"; return; }
+  if(h==="event"){ newRound(S.yard); S.screen="yard"; startEvent(R,"golden"); return; }
+  if(h==="storm"){ newRound(S.yard); S.screen="yard"; startEvent(R,"storm"); return; }
+  if(h==="giant"){ newRound(1); S.screen="yard"; R.giantNext=0; systems(R,0.01); return; }
+  if(h==="helper"){ S.helper=true; newRound(S.yard); S.screen="yard"; return; }
+  if(h==="relic"){ newRound(S.yard); S.screen="yard"; spawnRelic(R); spawnRelic(R); R.relicNext=1e9; return; }
+  if(h==="ch"){ newRound(S.yard); S.screen="yard"; newChallenge(R); return; }
+  if(h==="tug"){ newRound(1); S.screen="yard"; R.giantNext=0; systems(R,0.01); R.x=R.giant.x; R.y=R.giant.y; for(let i=0;i<160;i++) systems(R,0.05); return; }
   if(map[h]){ if(["up","garage","collection","done","over","pause"].includes(h)) { newRound(S.yard); } S.screen=map[h]; }
 }
 fromHash();
